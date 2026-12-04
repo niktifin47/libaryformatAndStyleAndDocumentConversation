@@ -1,9 +1,15 @@
 ﻿# Changelog
 
-## Unreleased (branch fix/rtf-ansi-codepage)
+## 0.2.0 - 2026-12-04
 ### Added
 - Immutable OKLCH palettes and sRGB export for Python, Node, and Android, with shared vectors and per-platform coverage gates.
 - Immutable shortest-arc palette harmonization and accent-colored strong text in DOCX/PDF across all three libraries.
+
+### Fixed
+- DOCX/PDF exports now apply a custom non-white palette background to document pages by default.
+
+## 0.1.2
+### Added
 - Python CLI `--version` and `--diagnostics` (JSON runtime/format/optional-dependency report).
 - `api_format_fix.__version__` and dynamic version sourcing from package metadata attribute.
 - Android `ApiFormatFix.getFormatCapabilities()` and `FormatCapability` API with tests and README docs.
@@ -11,7 +17,6 @@
 - Native TypeScript package `@niktifin47/api-format-fix` in `npm/` for Node.js: all Python input/output formats, presets, palettes, hidden-character scan, and resource limits through an async API and an `api-format-fix` command. PDF uses the optional `pdfkit` and `pdfjs-dist` packages. CI checks it on Node.js 22 and 24, and CodeQL now analyzes JavaScript/TypeScript.
 
 ### Fixed
-- DOCX/PDF exports now apply a custom non-white palette background to document pages by default.
 - RTF input decoding honors declared ANSI code pages for hex escapes in grouped content.
 - RTF decoding now falls back for unknown/malformed legacy code pages and normalizes third-party parser failures.
 - Regression coverage for DOCX split-run text and HTML escaping behavior.

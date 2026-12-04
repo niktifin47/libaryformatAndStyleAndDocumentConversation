@@ -33,7 +33,7 @@ from its configured package index.
 For a tagged GitHub release, install the wheel directly from GitHub:
 
 ```shell
-python -m pip install "LFSDC[all] @ https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/download/v0.1.2/lfsdc-0.1.2-py3-none-any.whl"
+python -m pip install "LFSDC[all] @ https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/download/v0.2.0/lfsdc-0.2.0-py3-none-any.whl"
 ```
 
 ## Quick start
