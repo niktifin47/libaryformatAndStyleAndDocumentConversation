@@ -10,6 +10,23 @@
 
 Document input is untrusted. Keep output escaping and explicit optional-dependency errors intact.
 
+## Android emulator tests
+
+The Android library also has instrumented tests for the shared OKLCH vectors and
+palette rendering. Install JDK 17, Android SDK 35, and an Android emulator with
+an API level of at least 23. Start the emulator in Android Studio and wait for it
+to finish booting. From `mobile development support`, run:
+
+```powershell
+.\gradlew.bat :android:connectedDebugAndroidTest
+```
+
+On Linux or macOS, use `bash ./gradlew :android:connectedDebugAndroidTest`.
+If more than one device is connected, set `ANDROID_SERIAL` to the intended
+device. These tests run separately from the Robolectric unit tests and are not
+currently run by CI. Reports are written under
+`android/build/reports/androidTests/connected/`.
+
 ## Coverage checks
 
 The shared `test-fixtures/oklch.json` vectors trigger all three platform checks.
