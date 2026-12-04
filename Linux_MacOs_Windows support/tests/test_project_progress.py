@@ -31,3 +31,15 @@ def test_build_summary_has_progress_without_milestone_changes(monkeypatch):
     assert "#12 Fix parser" in body
     assert "Small changes do not alter milestones" in body
     assert "Roadmap or milestone changes require personal approval" in body
+
+
+def test_task_counts_exclude_bot_merge_records_but_not_human_issues(monkeypatch):
+    issues = [
+        {"state": "closed", "user": {"login": "github-actions[bot]"},
+         "body": "<!-- merge-summary-issue:owner/repo#12 -->", "labels": []},
+        {"state": "open", "user": {"login": "human"},
+         "body": "<!-- merge-summary-issue:owner/repo#12 -->", "labels": []},
+        {"state": "closed", "user": {"login": "human"}, "body": None, "labels": []},
+    ]
+    monkeypatch.setattr(progress_script, "api_pages", lambda endpoint: issues)
+    assert progress_script.get_task_counts("owner/repo") == (1, 2)

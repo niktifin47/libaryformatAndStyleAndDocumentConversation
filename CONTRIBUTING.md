@@ -110,17 +110,25 @@ Tagged releases attach Python distributions, a Windows CLI ZIP, and generated Wi
 
 ## Merged pull request tracking
 
-The `Record merged pull requests` workflow adds merged PRs to the owner's GitHub
-Project and posts a short metadata-based summary on each PR. It uses the
-repository Actions secret `PROJECT`, a classic token with project and repository
-access; GitHub Actions must also be allowed to create pull requests. The workflow
-opens a separate PR to add each merge to the planning skill, so branch protection
-and review remain in effect. Reviewers may need to resolve conflicts if several
-updates are open at once, and may need to approve CI workflows for PRs created
-with `GITHUB_TOKEN`.
+The former `Record merged pull requests` workflow is disabled. `Record green
+merged pull requests` instead creates one short, closed issue per merged PR and
+adds it to the private LFASADC project. It requires the existing `PROJECT`
+Actions secret to have access to that project; the repository token creates the
+issue. New project items are marked Completed. It does not modify the planning
+skill or create another PR.
 
-Summary-only PRs are recorded in the project but do not open another summary PR.
-Add their planning-skill entries manually in batches if needed. If a run fails
-after pushing its summary branch but before creating the PR, inspect that branch
-and open the PR manually rather than deleting or overwriting it. The automation
-does not independently assess API impact, test results, or milestone completion.
+All check runs and commit statuses on the PR head must have completed by the
+merge with a successful result; skipped and neutral checks are allowed, but at
+least one check must succeed. Missing, pending, failed, or later-completed checks
+skip the record, with a workflow warning; they are not retried automatically.
+The PR milestone is used when present; otherwise, the single distinct milestone
+of linked closing issues in this repository is used. Missing or ambiguous milestones
+leave the record unassigned.
+
+The weekly task summary excludes these records, but GitHub's built-in milestone
+completion counts include any closed summary issue assigned to that milestone.
+If creation succeeds but closing or project insertion fails, inspect the issue
+and workflow logs before retrying. An existing open record requires manual
+inspection and closure; retries reuse an existing closed record without changing
+its project status, so check that status after a partial failure. The summary does
+not independently assess API impact or milestone completion.

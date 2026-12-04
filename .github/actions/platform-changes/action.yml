@@ -27,6 +27,7 @@ runs:
             - '.github/workflows/codeql.yml'
             - '.github/workflows/release.yml'
             - '.github/workflows/merge-project-summary.yml'
+            - '.github/workflows/merged-pr-record.yml'
             - 'LICENSE'
           mobile:
             - 'test-fixtures/**'

@@ -87,3 +87,11 @@ def test_shared_fixture_and_gate_changes_trigger_all_platform_checks():
         for name, entries in filters.items():
             patterns = re.findall(r"^\s+- '([^']+)'$", entries, re.MULTILINE)
             assert any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns), (name, path)
+
+
+def test_merged_pr_workflow_changes_trigger_python_checks():
+    action = SCRIPT.parents[1] / ".github" / "actions" / "platform-changes" / "action.yml"
+    text = action.read_text(encoding="utf-8")
+    python_filter = re.search(r"^          python:\n((?:            - .*\n)+)", text, re.MULTILINE)
+    assert python_filter is not None
+    assert "'.github/workflows/merged-pr-record.yml'" in python_filter.group(1)

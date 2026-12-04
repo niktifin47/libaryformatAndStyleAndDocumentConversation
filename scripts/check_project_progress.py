@@ -49,6 +49,10 @@ def get_task_counts(repository: str) -> tuple[int, int]:
         for issue in issues
         if not issue.get("pull_request")
         and not any(label.get("name") == "objective" for label in issue.get("labels", []))
+        and not (
+            issue.get("user", {}).get("login") == "github-actions[bot]"
+            and "<!-- merge-summary-issue:" in (issue.get("body") or "")
+        )
     ]
     completed = sum(issue["state"] == "closed" for issue in tasks)
     return completed, len(tasks)
