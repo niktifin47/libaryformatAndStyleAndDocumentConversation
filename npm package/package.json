@@ -1,6 +1,6 @@
 {
   "name": "@niktifin47/api-format-fix",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Extract, restyle, and convert text across common document formats in Node.js.",
   "keywords": [
     "document",
