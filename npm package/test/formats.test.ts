@@ -76,14 +76,18 @@ test("DOCX output is well-formed, styled, and restarts each ordered list", async
 });
 
 test("DOCX output is reproducible and replaces characters XML cannot hold", async () => {
-  const first = await formatContent("A\u0001B\ud800C & <d>\ttab", ".md", ".docx");
-  const second = await formatContent("A\u0001B\ud800C & <d>\ttab", ".md", ".docx");
+  const first = await formatContent("A\u0001B\ud800C & <script>alert(1)</script>\ttab", ".md", ".docx");
+  const second = await formatContent("A\u0001B\ud800C & <script>alert(1)</script>\ttab", ".md", ".docx");
 
   assert.deepEqual(first, second);
   const body = strFromU8(unzipSync(first)["word/document.xml"] as Uint8Array);
-  assert.match(body, /A\ufffdB\ufffdC &amp; &lt;d&gt;/);
+  assert.match(body, /A\ufffdB\ufffdC &amp; &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(body, /<script\b/i);
   assert.match(body, /<w:tab\/>/);
-  assert.equal(await formatContent(first, ".docx", ".md"), "A\ufffdB\ufffdC & <d>\ttab\n");
+  assert.equal(
+    await formatContent(first, ".docx", ".md"),
+    "A\ufffdB\ufffdC & <script>alert(1)</script>\ttab\n",
+  );
 });
 
 test("DOCX output bytes do not depend on the time zone", () => {
@@ -270,6 +274,35 @@ test("extracted text and decompressed size limits apply to DOCX", async () => {
   );
 });
 
+test("decompressed size limits apply per XML part read from archives", async () => {
+  const limit = 256;
+  const numberingXml =
+    `<w:numbering xmlns:w="${WORD_NS}"><!--${"n".repeat(100)}--></w:numbering>`;
+  const bytes = docx(paragraph(run("x")), `<!--${"s".repeat(100)}-->`, numberingXml);
+  const entries = unzipSync(bytes);
+  const partNames = ["word/document.xml", "word/styles.xml", "word/numbering.xml"];
+  const partSizes = partNames.map((name) => entries[name]?.length ?? 0);
+
+  assert.ok(partSizes.every((size) => size <= limit));
+  assert.ok(partSizes.reduce((total, size) => total + size, 0) > limit);
+  assert.equal(
+    await formatContent(bytes, ".docx", ".md", {
+      resourceLimits: { maxDecompressedBytes: limit },
+    }),
+    "x\n",
+  );
+
+  const oversizedStyles = docx(paragraph(run("x")), `<!--${"s".repeat(300)}-->`);
+  await assert.rejects(
+    formatContent(oversizedStyles, ".docx", ".md", {
+      resourceLimits: { maxDecompressedBytes: limit },
+    }),
+    (error) =>
+      error instanceof ResourceLimitError &&
+      /word\/styles\.xml exceeds configured maxDecompressedBytes \(256\)/.test(error.message),
+  );
+});
+
 // --- ODT ---
 
 test("ODT input extracts headings, paragraphs, spaces, tabs, and breaks", async () => {
@@ -412,15 +445,47 @@ test("PDF output draws document text literally and replaces unsupported characte
 
 test("extracted text and page limits apply to PDF", async () => {
   const pdf = await formatContent("# Summary", ".md", ".pdf");
+  const onePage = await formatContent("Single page", ".md", ".pdf");
   const long = await formatContent(
     Array.from({ length: 120 }, (_, index) => `Paragraph ${index}`).join("\n\n"),
     ".md",
     ".pdf",
   );
 
+  const loading = getDocument({ data: new Uint8Array(pdf) });
+  const document = await loading.promise;
+  let exactTextLimit = 0;
+  try {
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+      const content = await (await document.getPage(pageNumber)).getTextContent();
+      for (const item of content.items) {
+        if ("str" in item) {
+          exactTextLimit += Array.from(item.str).length;
+          if (item.hasEOL) exactTextLimit++;
+        }
+      }
+    }
+  } finally {
+    await loading.destroy();
+  }
+  assert.ok(exactTextLimit > 0);
+  assert.match(
+    await formatContent(pdf, ".pdf", ".md", {
+      resourceLimits: { maxTextChars: exactTextLimit },
+    }),
+    /Summary/,
+  );
   await assert.rejects(
-    formatContent(pdf, ".pdf", ".md", { resourceLimits: { maxTextChars: 3 } }),
+    formatContent(pdf, ".pdf", ".md", {
+      resourceLimits: { maxTextChars: exactTextLimit - 1 },
+    }),
     /maxTextChars/,
+  );
+  assert.match(
+    await formatContent(onePage, ".pdf", ".md", {
+      resourceLimits: { maxPdfPages: 1 },
+    }),
+    /Single page/,
   );
   await assert.rejects(
     formatContent(long, ".pdf", ".md", { resourceLimits: { maxPdfPages: 1 } }),

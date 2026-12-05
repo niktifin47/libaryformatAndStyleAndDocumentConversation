@@ -129,7 +129,7 @@ await formatFile("input.pdf", "output.html", {
 });
 ```
 
-All limits are unset by default. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, and `maxDecompressedBytes` bounds each XML part read from a DOCX or ODT archive. Independently of those limits, XML nested deeper than 256 levels (DOCX/ODT) and HTML nested deeper than 512 elements are rejected with a `DocumentParseError`, because deeper documents make the parsers quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, so isolate processing of hostile files with process-level limits. The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
+All limits are unset by default. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, and `maxDecompressedBytes` bounds each XML part read independently: `word/document.xml`, `word/styles.xml`, and `word/numbering.xml` in DOCX, or `content.xml` in ODT. It does not cap total ZIP expansion. Independently of those limits, XML nested deeper than 256 levels (DOCX/ODT) and HTML nested deeper than 512 elements are rejected with a `DocumentParseError`, because deeper documents make the parsers quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, so isolate processing of hostile files with process-level limits. The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
 
 ## Differences from the Python package
 

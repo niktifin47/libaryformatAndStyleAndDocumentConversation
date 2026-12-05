@@ -17,6 +17,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.charset.CharacterCodingException
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -69,6 +70,31 @@ class ApiFormatFixTest {
 
         assertTrue(docx.take(2).toByteArray().contentEquals(byteArrayOf(0x50, 0x4b)))
         assertEquals("# Summary\n\n- First item\n", markdown)
+    }
+
+    @Test
+    fun docxOutputEscapesMarkupAndPreservesText() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = """<script>alert(1)</script> & "quoted" 'apostrophe' café"""
+        val docx = ApiFormatFix.formatContent(context, source, "md", "docx")
+        var documentXml: String? = null
+        ZipInputStream(ByteArrayInputStream(docx)).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val content = zip.readBytes()
+                if (entry.name == "word/document.xml") {
+                    documentXml = content.toString(Charsets.UTF_8)
+                }
+            }
+        }
+
+        assertTrue("&lt;script&gt;alert(1)&lt;/script&gt;" in documentXml.orEmpty())
+        assertTrue("&amp;" in documentXml.orEmpty())
+        assertTrue("<script>" !in documentXml.orEmpty())
+        assertEquals(
+            "$source\n",
+            ApiFormatFix.formatContent(context, docx, "docx", "md").toString(Charsets.UTF_8),
+        )
     }
 
     @Test
@@ -214,6 +240,13 @@ class ApiFormatFixTest {
     @Test
     fun pdfOutputSupportsWinAnsiAndRejectsUnsupportedUnicode() {
         val context = RuntimeEnvironment.getApplication()
+        val hostileText = """<b>literal</b> & <script>alert(1)</script> café"""
+        val hostilePdf = ApiFormatFix.formatContent(context, hostileText, "md", "pdf")
+        val hostileExtracted = PDDocument.load(ByteArrayInputStream(hostilePdf))
+            .use(PDFTextStripper()::getText)
+            .trim()
+        assertEquals(hostileText, hostileExtracted)
+
         val supported = ApiFormatFix.formatContent(
             context,
             "café € — “quoted”",
@@ -267,6 +300,30 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun unsupportedExtensionsFailExplicitly() {
+        val context = RuntimeEnvironment.getApplication()
+        val unsupportedInput = assertThrows(IllegalArgumentException::class.java) {
+            ApiFormatFix.formatContent(context, "text".toByteArray(), "xyz", "md")
+        }
+        assertEquals("Unsupported input format .xyz.", unsupportedInput.message)
+
+        val missingInputExtension = assertThrows(IllegalArgumentException::class.java) {
+            ApiFormatFix.formatContent(context, "text".toByteArray(), "", "md")
+        }
+        assertEquals("Unsupported input format (no extension).", missingInputExtension.message)
+
+        val unsupportedOutput = assertThrows(IllegalArgumentException::class.java) {
+            ApiFormatFix.formatContent(context, "text".toByteArray(), "md", "xyz")
+        }
+        assertEquals("Unsupported output format .xyz.", unsupportedOutput.message)
+
+        val missingOutputExtension = assertThrows(IllegalArgumentException::class.java) {
+            ApiFormatFix.formatContent(context, "text".toByteArray(), "md", "")
+        }
+        assertEquals("Unsupported output format (no extension).", missingOutputExtension.message)
+    }
+
+    @Test
     fun truncatedDocxArchiveFailsWithFormatContext() {
         val context = RuntimeEnvironment.getApplication()
         val source = docxWithDocumentXml(
@@ -307,8 +364,70 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun inputByteLimitsCountUtf8BytesAndAreUnlimitedByDefault() {
+        val context = RuntimeEnvironment.getApplication()
+        val text = "é"
+        val bytes = text.toByteArray(Charsets.UTF_8)
+
+        assertEquals(
+            "é\n",
+            ApiFormatFix.formatContent(
+                context,
+                bytes,
+                "md",
+                "md",
+                resourceLimits = ResourceLimits(maxInputBytes = 2),
+            ).toString(Charsets.UTF_8),
+        )
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatContent(
+                context,
+                bytes,
+                "md",
+                "md",
+                resourceLimits = ResourceLimits(maxInputBytes = 1),
+            )
+        }
+
+        assertEquals(
+            "é\n",
+            ApiFormatFix.formatText(
+                text,
+                "md",
+                "md",
+                resourceLimits = ResourceLimits(maxInputBytes = 2),
+            ),
+        )
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatText(
+                text,
+                "md",
+                "md",
+                resourceLimits = ResourceLimits(maxInputBytes = 1),
+            )
+        }
+
+        val largeText = "é".repeat(32_768)
+        assertEquals("$largeText\n", ApiFormatFix.formatText(largeText, "md", "md"))
+    }
+
+    @Test
     fun resourceLimitsRejectPdfPageCountAndExtractedText() {
         val context = RuntimeEnvironment.getApplication()
+        val onePage = ApiFormatFix.formatContent(
+            context,
+            "Single page",
+            "md",
+            "pdf",
+        )
+        ApiFormatFix.formatContent(
+            context,
+            onePage,
+            "pdf",
+            "md",
+            resourceLimits = ResourceLimits(maxPdfPages = 1),
+        )
+
         val source = PDDocument().use { document ->
             document.addPage(PDPage())
             document.addPage(PDPage())
@@ -324,20 +443,43 @@ class ApiFormatFixTest {
                 resourceLimits = ResourceLimits(maxPdfPages = 1),
             )
         }
-        assertThrows(ResourceLimitException::class.java) {
-            ApiFormatFix.formatContent(
-                context,
-                "# More than four characters".toByteArray(),
+
+        assertEquals(
+            "😀\n",
+            ApiFormatFix.formatText(
+                "😀",
                 "md",
-                "pdf",
-                resourceLimits = ResourceLimits(maxTextChars = 4),
+                "md",
+                resourceLimits = ResourceLimits(maxTextChars = 1),
+            ),
+        )
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatText(
+                "😀x",
+                "md",
+                "md",
+                resourceLimits = ResourceLimits(maxTextChars = 1),
             )
         }
+
         val textPdf = ApiFormatFix.formatContent(
             context,
-            "More than four characters",
+            "Cat",
             "md",
             "pdf",
+        )
+        val exactTextLimit = PDDocument.load(ByteArrayInputStream(textPdf)).use { pdf ->
+            val extracted = PDFTextStripper().getText(pdf)
+            extracted.codePointCount(0, extracted.length)
+        }
+        assertTrue(
+            "Cat" in ApiFormatFix.formatContent(
+                context,
+                textPdf,
+                "pdf",
+                "md",
+                resourceLimits = ResourceLimits(maxTextChars = exactTextLimit),
+            ).toString(Charsets.UTF_8),
         )
         assertThrows(ResourceLimitException::class.java) {
             ApiFormatFix.formatContent(
@@ -345,7 +487,7 @@ class ApiFormatFixTest {
                 textPdf,
                 "pdf",
                 "md",
-                resourceLimits = ResourceLimits(maxTextChars = 4),
+                resourceLimits = ResourceLimits(maxTextChars = exactTextLimit - 1),
             )
         }
     }
@@ -366,6 +508,48 @@ class ApiFormatFixTest {
                 resourceLimits = ResourceLimits(maxDecompressedBytes = 32),
             )
         }
+
+        val limit = 256L
+        val numberingXml =
+            """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><!--${"n".repeat(100)}--></w:numbering>"""
+        val stylesXml =
+            """<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><!--${"s".repeat(220)}--></w:styles>"""
+        val documentSize = validXml.toByteArray(Charsets.UTF_8).size
+        val numberingSize = numberingXml.toByteArray(Charsets.UTF_8).size
+        val stylesSize = stylesXml.toByteArray(Charsets.UTF_8).size
+        assertTrue(documentSize <= limit)
+        assertTrue(numberingSize <= limit)
+        assertTrue(stylesSize > limit)
+        assertTrue(documentSize + numberingSize > limit)
+        val scopedDocx = docxWithEntries(
+            mapOf(
+                "word/document.xml" to validXml,
+                "word/numbering.xml" to numberingXml,
+                "word/styles.xml" to stylesXml,
+            ),
+        )
+        assertTrue(
+            "Document text" in ApiFormatFix.formatContent(
+                context,
+                scopedDocx,
+                "docx",
+                "md",
+                resourceLimits = ResourceLimits(maxDecompressedBytes = limit),
+            ).toString(Charsets.UTF_8),
+        )
+
+        val oversizedNumbering =
+            """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><!--${"n".repeat(220)}--></w:numbering>"""
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatContent(
+                context,
+                docxWithDocumentXml(validXml, oversizedNumbering),
+                "docx",
+                "md",
+                resourceLimits = ResourceLimits(maxDecompressedBytes = limit),
+            )
+        }
+
         val docxError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(
                 context,
@@ -450,14 +634,19 @@ class ApiFormatFixTest {
     }
 
     private fun docxWithDocumentXml(xml: String, numberingXml: String? = null): ByteArray =
+        docxWithEntries(
+            buildMap {
+                put("word/document.xml", xml)
+                numberingXml?.let { put("word/numbering.xml", it) }
+            },
+        )
+
+    private fun docxWithEntries(entries: Map<String, String>): ByteArray =
         ByteArrayOutputStream().also { output ->
             ZipOutputStream(output).use { zip ->
-                zip.putNextEntry(ZipEntry("word/document.xml"))
-                zip.write(xml.toByteArray(Charsets.UTF_8))
-                zip.closeEntry()
-                if (numberingXml != null) {
-                    zip.putNextEntry(ZipEntry("word/numbering.xml"))
-                    zip.write(numberingXml.toByteArray(Charsets.UTF_8))
+                entries.forEach { (name, value) ->
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(value.toByteArray(Charsets.UTF_8))
                     zip.closeEntry()
                 }
             }

@@ -83,6 +83,14 @@ test("CLI reports usage and format errors concisely", async () => {
   assert.equal(unsupported.code, 2);
   assert.match(unsupported.stderr, /Unsupported output format '.doc'/);
 
+  const unsupportedInput = await runCli(["input.xyz", "output.md"]);
+  assert.equal(unsupportedInput.code, 2);
+  assert.match(unsupportedInput.stderr, /Unsupported input format '.xyz'/);
+
+  const inputWithoutExtension = await runCli(["input", "output.md"]);
+  assert.equal(inputWithoutExtension.code, 2);
+  assert.match(inputWithoutExtension.stderr, /Unsupported input format '\(no extension\)'/);
+
   const missingOutput = await runCli(["input.md"]);
   assert.equal(missingOutput.code, 2);
   assert.match(missingOutput.stderr, /input and output paths are required/);

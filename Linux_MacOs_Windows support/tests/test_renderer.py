@@ -1,4 +1,8 @@
 import builtins
+import os
+import subprocess
+import sys
+import textwrap
 from io import BytesIO
 from pathlib import Path
 
@@ -236,6 +240,17 @@ def test_suspicious_character_removal_preserves_emoji_joiners():
     assert cleaned.blocks[0].text == "👩\u200d💻"
 
 
+def test_in_memory_formatting_warns_before_opt_in_cleanup():
+    text = "a\u200bb 👩\u200d💻"
+
+    with pytest.warns(UserWarning, match=r"U\+200B"):
+        assert format_content(text, ".md", ".md") == text + "\n"
+    with pytest.warns(UserWarning, match=r"U\+200B"):
+        assert format_content(
+            text, ".md", ".md", remove_hidden_characters=True
+        ) == "ab 👩\u200d💻\n"
+
+
 def test_resource_limits_reject_oversized_input_and_extracted_text():
     with pytest.raises(ResourceLimitError, match="max_input_bytes"):
         format_content(
@@ -245,42 +260,101 @@ def test_resource_limits_reject_oversized_input_and_extracted_text():
             resource_limits=ResourceLimits(max_input_bytes=4),
         )
 
+    assert "😀" in format_content(
+        "😀",
+        ".md",
+        ".html",
+        resource_limits=ResourceLimits(max_text_chars=1),
+    )
     with pytest.raises(ResourceLimitError, match="max_text_chars"):
         format_content(
-            "# Resume",
+            "😀x",
             ".md",
             ".html",
-            resource_limits=ResourceLimits(max_text_chars=4),
+            resource_limits=ResourceLimits(max_text_chars=1),
         )
 
 
 def test_resource_limits_count_utf8_bytes_and_cover_file_inputs(tmp_path: Path):
     source = tmp_path / "input.md"
     destination = tmp_path / "output.md"
-    source.write_text("é", encoding="utf-8")
+    source.write_bytes("é".encode())
 
     assert (
         format_content("é", ".md", ".md", resource_limits=ResourceLimits(max_input_bytes=2))
         == "é\n"
     )
+    assert (
+        format_content("é".encode(), ".md", ".md", resource_limits=ResourceLimits(max_input_bytes=2))
+        == "é\n"
+    )
     with pytest.raises(ResourceLimitError, match="max_input_bytes"):
         format_content("é", ".md", ".md", resource_limits=ResourceLimits(max_input_bytes=1))
+    with pytest.raises(ResourceLimitError, match="max_input_bytes"):
+        format_content("é".encode(), ".md", ".md", resource_limits=ResourceLimits(max_input_bytes=1))
+    assert format_file(
+        source, destination, resource_limits=ResourceLimits(max_input_bytes=2)
+    ) == destination
     with pytest.raises(ResourceLimitError, match="max_input_bytes"):
         format_file(source, destination, resource_limits=ResourceLimits(max_input_bytes=1))
 
 
+def test_input_limits_are_unlimited_when_omitted(tmp_path: Path):
+    source = "é" * 32_768
+    source_path = tmp_path / "input.md"
+    destination = tmp_path / "output.md"
+    source_path.write_text(source, encoding="utf-8")
+
+    assert format_content(source, ".md", ".md") == f"{source}\n"
+    assert format_file(source_path, destination) == destination
+
+
 def test_extracted_text_limit_applies_to_docx_and_pdf():
-    docx = format_content("# Summary", ".md", ".docx")
-    pdf = format_content("# Summary", ".md", ".pdf")
-    limits = ResourceLimits(max_text_chars=3)
+    docx = format_content("Cat", ".md", ".docx")
+    assert format_content(
+        docx,
+        ".docx",
+        ".md",
+        resource_limits=ResourceLimits(max_text_chars=3),
+    ) == "Cat\n"
 
     with pytest.raises(ResourceLimitError, match="max_text_chars"):
-        format_content(docx, ".docx", ".md", resource_limits=limits)
+        format_content(
+            docx,
+            ".docx",
+            ".md",
+            resource_limits=ResourceLimits(max_text_chars=2),
+        )
+
+    pdf = format_content("Cat", ".md", ".pdf")
+    from pypdf import PdfReader
+
+    extracted_text = PdfReader(BytesIO(pdf)).pages[0].extract_text() or ""
+    exact_limit = len(extracted_text)
+    assert "Cat" in format_content(
+        pdf,
+        ".pdf",
+        ".md",
+        resource_limits=ResourceLimits(max_text_chars=exact_limit),
+    )
     with pytest.raises(ResourceLimitError, match="max_text_chars"):
-        format_content(pdf, ".pdf", ".md", resource_limits=limits)
+        format_content(
+            pdf,
+            ".pdf",
+            ".md",
+            resource_limits=ResourceLimits(max_text_chars=exact_limit - 1),
+        )
 
 
 def test_resource_limits_reject_pdf_page_count():
+    one_page_pdf = format_content("Single page", ".md", ".pdf")
+    assert "Single page" in format_content(
+        one_page_pdf,
+        ".pdf",
+        ".md",
+        resource_limits=ResourceLimits(max_pdf_pages=1),
+    )
+
     pdf = format_content(
         "\n\n".join(f"Paragraph {index}" for index in range(120)),
         ".md",
@@ -389,6 +463,26 @@ def test_docx_split_runs_preserve_unicode_and_escape_html():
 
     assert "<p>caf\u00e9 &lt;script&gt;alert(1)&lt;/script&gt;</p>" in rendered
     assert "<script>" not in rendered
+
+
+def test_docx_and_pdf_outputs_keep_hostile_markup_literal():
+    from zipfile import ZipFile
+
+    from pypdf import PdfReader
+
+    text = '<script>alert(1)</script> & "quoted" \'apostrophe\' café'
+    docx = format_content(text, ".md", ".docx")
+    with ZipFile(BytesIO(docx)) as archive:
+        document_xml = archive.read("word/document.xml").decode("utf-8")
+
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in document_xml
+    assert "&amp;" in document_xml
+    assert "<script>" not in document_xml
+    assert format_content(docx, ".docx", ".md") == text + "\n"
+
+    pdf = format_content(text, ".md", ".pdf")
+    extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text() or ""
+    assert '<script>alert(1)</script> & "quoted" \'apostrophe\' café' in extracted
 
 
 def test_docx_numbering_preserves_order_bullets_and_restarts():
@@ -544,6 +638,24 @@ def test_unsupported_output_fails_explicitly(tmp_path: Path):
         format_file(source, tmp_path / "output.doc", preset="formal")
 
 
+def test_unsupported_formats_fail_explicitly_for_in_memory_and_files(tmp_path: Path):
+    with pytest.raises(ValueError, match="Unsupported input format '.xyz'"):
+        format_content("document", ".xyz", ".md")
+    with pytest.raises(ValueError, match=r"Unsupported input format '\(no extension\)'"):
+        format_content("document", "", ".md")
+    with pytest.raises(ValueError, match="Unsupported output format '.xyz'"):
+        format_content("document", ".md", ".xyz")
+    with pytest.raises(ValueError, match=r"Unsupported output format '\(no extension\)'"):
+        format_content("document", ".md", "")
+
+    with pytest.raises(ValueError, match="Unsupported input format '.xyz'"):
+        format_file(tmp_path / "missing.xyz", tmp_path / "output.md")
+    with pytest.raises(ValueError, match=r"Unsupported input format '\(no extension\)'"):
+        format_file(tmp_path / "missing", tmp_path / "output.md")
+    with pytest.raises(ValueError, match=r"Unsupported output format '\(no extension\)'"):
+        format_file(tmp_path / "missing.xyz", tmp_path / "output")
+
+
 def test_docx_and_pdf_outputs_are_created(tmp_path: Path):
     source = tmp_path / "input.md"
     source.write_text("# Summary\n\n- First item", encoding="utf-8")
@@ -588,14 +700,81 @@ def test_in_memory_api_round_trips_docx_and_pdf_bytes():
     assert "First item" in pdf_markdown
 
 
+def test_core_formats_work_without_optional_dependencies():
+    script = textwrap.dedent(
+        """
+        import builtins
+
+        optional_modules = {"docx", "odf", "pypdf", "reportlab", "striprtf"}
+        original_import = builtins.__import__
+
+        def import_without_optional_dependency(name, *args, **kwargs):
+            if name.split(".", 1)[0] in optional_modules:
+                raise ModuleNotFoundError(f"No module named {name!r}")
+            return original_import(name, *args, **kwargs)
+
+        builtins.__import__ = import_without_optional_dependency
+
+        from api_format_fix import format_content
+
+        html = format_content("# Resume", ".md", ".html")
+        markdown = format_content(html, ".html", ".md")
+        assert "<h1>Resume</h1>" in html
+        assert "Resume" in markdown
+        """
+    )
+    package_root = Path(__file__).resolve().parents[1]
+    environment = os.environ.copy()
+    environment["PYTHONPATH"] = str(package_root / "src")
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=package_root,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("input_data", ["café", "café".encode()])
+def test_text_api_accepts_unicode_strings_and_utf8_bytes(input_data: str | bytes):
+    assert format_content(input_data, ".md", ".md") == "café\n"
+
+
+@pytest.mark.parametrize("input_data", [bytearray(b"text"), memoryview(b"text")])
+def test_text_api_rejects_unsupported_input_types(input_data: bytearray | memoryview):
+    with pytest.raises(TypeError, match="input_data must be str or bytes"):
+        format_content(input_data, ".md", ".md")
+
+    with pytest.raises(TypeError, match="Input for .docx must be bytes"):
+        format_content("text", ".docx", ".md")
+
+
+@pytest.mark.parametrize("input_data", [b"caf\xff", b"caf\xe2\x82"])
+def test_invalid_utf8_reports_byte_offset_for_memory_and_files(
+    input_data: bytes, tmp_path: Path
+):
+    with pytest.raises(DocumentParseError, match="MD document as UTF-8 at byte offset 3"):
+        format_content(input_data, ".md", ".html")
+
+    source = tmp_path / "input.md"
+    destination = tmp_path / "output.html"
+    source.write_bytes(input_data)
+    with pytest.raises(DocumentParseError, match="MD document as UTF-8 at byte offset 3"):
+        format_file(source, destination)
+    assert not destination.exists()
+
+
 @pytest.mark.parametrize(
-    ("module", "input_data", "input_format", "output_format", "dependency"),
+    ("module", "input_data", "input_format", "output_format", "dependency", "guidance"),
     [
-        ("docx", b"document", "docx", "md", "python-docx"),
-        ("pypdf", b"document", "pdf", "md", "pypdf"),
-        ("reportlab", b"# Resume", "md", "pdf", "ReportLab"),
-        ("striprtf", b"{\\rtf1 text}", "rtf", "md", "striprtf"),
-        ("odf", b"document", "odt", "md", "odfpy"),
+        ("docx", b"document", "docx", "md", "python-docx", "pip install python-docx"),
+        ("pypdf", b"document", "pdf", "md", "pypdf", "pip install pypdf"),
+        ("reportlab", b"# Resume", "md", "pdf", "ReportLab", "pip install reportlab"),
+        ("striprtf", b"{\\rtf1 text}", "rtf", "md", "striprtf", "pip install LFSDC[rtf]"),
+        ("odf", b"document", "odt", "md", "odfpy", "pip install LFSDC[odt]"),
     ],
 )
 def test_in_memory_api_reports_missing_optional_dependencies(
@@ -605,6 +784,7 @@ def test_in_memory_api_reports_missing_optional_dependencies(
     input_format: str,
     output_format: str,
     dependency: str,
+    guidance: str,
 ):
     original_import = builtins.__import__
 
@@ -617,5 +797,4 @@ def test_in_memory_api_reports_missing_optional_dependencies(
     with pytest.raises(ImportError) as error:
         format_content(input_data, input_format, output_format)
     assert dependency in str(error.value)
-    if module in {"striprtf", "odf"}:
-        assert f"LFSDC[{input_format}]" in str(error.value)
+    assert guidance in str(error.value)

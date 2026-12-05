@@ -47,6 +47,25 @@ def test_cli_reports_format_errors_concisely(monkeypatch: pytest.MonkeyPatch, ca
     assert "Unsupported output format" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("input_path", "message"),
+    [
+        ("input.xyz", "Unsupported input format '.xyz'."),
+        ("input", "Unsupported input format '(no extension)'."),
+    ],
+)
+def test_cli_reports_unsupported_input_formats(
+    monkeypatch: pytest.MonkeyPatch, capsys, input_path: str, message: str
+):
+    monkeypatch.setattr(sys, "argv", ["api-format-fix", input_path, "output.md"])
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+
+
 def test_cli_prompts_before_removing_hidden_characters(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
