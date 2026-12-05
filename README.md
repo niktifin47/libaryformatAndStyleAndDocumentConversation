@@ -290,6 +290,8 @@ Extracted text is scanned for Unicode control/format characters that can be invi
 
 This character scan is a review aid, **not malware detection or a security guarantee**. It cannot determine whether a character, font, color, signature, image, 3D asset, animation frame, or embedded object is malicious. This library does not inspect images, 3D models, animations, or digital signatures; it does not anonymize, validate, or protect signatures against copying or identity fraud. Do not rely on it to verify document authenticity or prevent phishing, malware, or identity theft. Integrating add-ons or modifying the code may introduce additional security risks; review dependencies and changes independently. Configure `ResourceLimits` and isolate processing when handling untrusted files.
 
+On Android, use `inspectText` or `inspectContent` to get findings; formatting does not emit warnings.
+
 ## Development
 
 ```shell

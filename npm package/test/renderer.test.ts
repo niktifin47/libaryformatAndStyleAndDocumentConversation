@@ -129,6 +129,22 @@ test("suspicious character removal preserves emoji joiners and reports control c
   });
 });
 
+test("in-memory formatting warns before opt-in cleanup", async () => {
+  const text = "a\u200bb 👩\u200d💻";
+  const preserved = await collectWarnings(() => formatContent(text, ".md", ".md"));
+  const cleaned = await collectWarnings(() =>
+    formatContent(text, ".md", ".md", { removeHiddenCharacters: true }),
+  );
+
+  assert.equal(preserved.result, `${text}\n`);
+  assert.equal(cleaned.result, "ab 👩\u200d💻\n");
+  for (const { warnings } of [preserved, cleaned]) {
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0]?.name, "HiddenCharacterWarning");
+    assert.match(warnings[0]?.message ?? "", /U\+200B/);
+  }
+});
+
 test("resource limits reject oversized input and extracted text", async () => {
   await assert.rejects(
     formatContent("# Resume", ".md", ".html", { resourceLimits: { maxInputBytes: 4 } }),
@@ -144,16 +160,28 @@ test("resource limits count UTF-8 bytes, code points, and cover file inputs", as
   await withTempDir(async (directory) => {
     const source = join(directory, "input.md");
     await writeFile(source, "é", "utf8");
+    const bytes = new TextEncoder().encode("é");
+    const exactOutput = join(directory, "exact.md");
+    const defaultOutput = join(directory, "default.md");
 
     assert.equal(await formatContent("é", ".md", ".md", { resourceLimits: { maxInputBytes: 2 } }), "é\n");
+    assert.equal(await formatContent(bytes, ".md", ".md", { resourceLimits: { maxInputBytes: 2 } }), "é\n");
     await assert.rejects(
       formatContent("é", ".md", ".md", { resourceLimits: { maxInputBytes: 1 } }),
       ResourceLimitError,
     );
     await assert.rejects(
+      formatContent(bytes, ".md", ".md", { resourceLimits: { maxInputBytes: 1 } }),
+      ResourceLimitError,
+    );
+    assert.equal(await formatFile(source, exactOutput, { resourceLimits: { maxInputBytes: 2 } }), exactOutput);
+    await assert.rejects(
       formatFile(source, join(directory, "output.md"), { resourceLimits: { maxInputBytes: 1 } }),
       (error) => error instanceof ResourceLimitError && error.message.endsWith(`(input: ${source})`),
     );
+    assert.equal(await formatFile(source, defaultOutput), defaultOutput);
+    const largeText = "é".repeat(32_768);
+    assert.equal(await formatContent(largeText, ".md", ".md"), `${largeText}\n`);
     assert.equal(
       await formatContent("😀", ".md", ".md", { resourceLimits: { maxTextChars: 1 } }),
       "😀\n",
