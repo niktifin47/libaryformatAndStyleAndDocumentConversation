@@ -1,0 +1,2 @@
+scripts/remote-test.sh text eol=lf
+scripts/setup-remote-test.sh text eol=lf

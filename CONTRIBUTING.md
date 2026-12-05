@@ -10,6 +10,70 @@
 
 Document input is untrusted. Keep output escaping and explicit optional-dependency errors intact.
 
+## Local Linux VM tests over OpenSSH
+
+The local Ubuntu, Fedora, and Arch Linux VMs can run the Python and TypeScript
+checks without changing GitHub Actions. Install OpenSSH client tools and Python
+3.10 or later on the host. On each VM, install Python with pip/venv, Node.js
+22.18 or later, npm, and tar using the distribution's package manager.
+Run tests as a regular user, not root.
+The VMs must be installed to disk, not running from a live installer ISO.
+
+After configuring SSH, the dependency setup script supports apt, dnf, and
+pacman. For example, to prepare an installed Fedora VM:
+
+```powershell
+scp -F "$HOME\.ssh\api-format-fix-testing.conf" scripts\setup-remote-test.sh format-test-fedora:setup-remote-test.sh
+ssh -t -F "$HOME\.ssh\api-format-fix-testing.conf" format-test-fedora 'sudo bash ~/setup-remote-test.sh'
+```
+
+This installs packages but does not partition disks or modify package sources.
+Resolve stale installer-CD sources before running apt. On Arch, keep the system
+fully updated with its normal upgrade procedure before installing packages.
+
+Create a dedicated SSH key outside the repository and add its public key to
+each VM's `~/.ssh/authorized_keys`. Keep private keys and passwords out of the
+repository. Configure `~/.ssh/api-format-fix-testing.conf` with these aliases:
+
+| Alias | Host | Forwarded port |
+| --- | --- | --- |
+| `format-test-ubuntu` | `127.0.0.1` | `2222` |
+| `format-test-fedora` | `127.0.0.1` | `2224` |
+| `format-test-arch` | `127.0.0.1` | `2223` |
+
+For each alias, set `HostName`, `Port`, `User`, `IdentityFile`,
+`IdentitiesOnly yes`, and a dedicated `UserKnownHostsFile`. Verify the VM host
+key on the first connection; subsequent test runs enforce strict host-key
+checking and password-free authentication. Test a connection with:
+
+```powershell
+ssh -F "$HOME\.ssh\api-format-fix-testing.conf" -o BatchMode=yes format-test-ubuntu
+```
+
+From the repository root, run all three VMs in parallel or select one:
+
+```powershell
+python scripts\remote_test.py
+python scripts\remote_test.py --targets ubuntu
+```
+
+Use `--ssh-config PATH` to supply another SSH configuration. The runner copies
+the current tracked and non-ignored untracked worktree files, including local
+edits but not `.git`, ignored dependencies, or ignored credentials. It creates
+an isolated checkout and virtual environment per run under
+`~/api-format-fix-tests/runs/` on each VM. Pip and npm retain their normal
+per-user download caches. Remote checkouts are retained for debugging; remove
+individual old run directories when they are no longer needed.
+
+Each VM runs `python -m ruff check .`, `python -m pytest`, and `python -m build`
+in the Python package, plus `npm ci`, `npm run typecheck`, `npm test`, and
+`npm run build` in the TypeScript package. Independent checks and VMs continue
+after failures, but any failure makes the runner exit nonzero. Reports are
+downloaded to `reports/remote-testing/<run>/<distro>/`, including transport logs,
+per-check logs, exit codes, Python JUnit XML, distributions, and interpreter and
+dependency versions. Use `--reports PATH` to change the local report directory.
+Android and Python version matrices remain separate from these VM checks.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
