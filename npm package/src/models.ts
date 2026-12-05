@@ -31,6 +31,8 @@ export type BlockKind =
 export interface DocumentBlock {
   readonly kind: BlockKind;
   readonly text: string;
+  readonly listGroup?: string;
+  readonly listStart?: number;
 }
 
 export interface Document {

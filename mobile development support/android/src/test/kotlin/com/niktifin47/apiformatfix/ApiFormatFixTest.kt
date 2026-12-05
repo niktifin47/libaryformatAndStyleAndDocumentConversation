@@ -2,6 +2,8 @@ package com.niktifin47.apiformatfix
 
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -70,6 +72,88 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun docxNumberingPreservesOrderBulletsAndRestarts() {
+        val context = RuntimeEnvironment.getApplication()
+        val numberedItem = { text: String, numberId: Int ->
+            """<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="$numberId"/></w:numPr></w:pPr><w:r><w:t>$text</w:t></w:r></w:p>"""
+        }
+        val body = numberedItem("First", 7) +
+            numberedItem("Second", 7) +
+            numberedItem("Bullet", 8) +
+            numberedItem("Restarted", 9) +
+            numberedItem("Started at four", 10)
+        val numbering = """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+            <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+            <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+            <w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>
+            <w:num w:numId="8"><w:abstractNumId w:val="1"/></w:num>
+            <w:num w:numId="9"><w:abstractNumId w:val="0"/></w:num>
+            <w:num w:numId="10"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="4"/>
+                <w:lvl w:ilvl="0"><w:start w:val="2"/><w:numFmt w:val="decimal"/></w:lvl>
+            </w:lvlOverride></w:num>
+        </w:numbering>"""
+        val source = docxWithDocumentXml(
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>$body</w:body></w:document>""",
+            numbering,
+        )
+        val markdown = ApiFormatFix.formatContent(context, source, "docx", "md")
+            .toString(Charsets.UTF_8)
+        assertEquals(
+            "1. First\n2. Second\n\n- Bullet\n\n1. Restarted\n\n4. Started at four\n",
+            markdown,
+        )
+        val html = ApiFormatFix.formatContent(context, source, "docx", "html")
+            .toString(Charsets.UTF_8)
+        assertTrue("<ol>\n<li>First</li>\n<li>Second</li>\n</ol>" in html)
+        assertTrue("<ul>\n<li>Bullet</li>\n</ul>" in html)
+        assertTrue("<ol>\n<li>Restarted</li>\n</ol>" in html)
+        assertTrue("""<ol start="4">
+<li>Started at four</li>
+</ol>""" in html)
+
+        val renderedDocx = ApiFormatFix.formatContent(context, source, "docx", "docx")
+        val roundTrip = ApiFormatFix.formatContent(context, renderedDocx, "docx", "md")
+            .toString(Charsets.UTF_8)
+        assertEquals(markdown, roundTrip)
+
+        val pdf = ApiFormatFix.formatContent(context, source, "docx", "pdf")
+        val pdfText = PDDocument.load(ByteArrayInputStream(pdf)).use(PDFTextStripper()::getText)
+        assertTrue("1. Restarted" in pdfText)
+        assertTrue("4. Started at four" in pdfText)
+    }
+
+    @Test
+    fun docxSplitRunsPreserveUnicodeAndEscapeHtml() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = docxWithDocumentXml(
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>caf</w:t></w:r><w:r><w:t>é </w:t></w:r><w:r><w:t>&lt;scr</w:t></w:r><w:r><w:t>ipt&gt;alert(1)&lt;/script&gt;</w:t></w:r></w:p></w:body></w:document>""",
+        )
+
+        val markdown = ApiFormatFix.formatContent(context, source, "docx", "md")
+            .toString(Charsets.UTF_8)
+        assertEquals("café <script>alert(1)</script>\n", markdown)
+
+        val html = ApiFormatFix.formatContent(context, source, "docx", "html")
+            .toString(Charsets.UTF_8)
+        assertTrue("<p>café &lt;script&gt;alert(1)&lt;/script&gt;</p>" in html)
+        assertTrue("<script>" !in html)
+    }
+
+    @Test
+    fun docxTabsAndTextBreaksArePreservedButDeletedTextAndPageBreaksAreOmitted() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = docxWithDocumentXml(
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>A</w:t><w:tab/><w:t>B</w:t><w:br/><w:t>C</w:t><w:br w:type="page"/><w:t>D</w:t><w:cr/><w:t>E</w:t></w:r><w:del><w:r><w:delText>Removed</w:delText></w:r></w:del><w:r><w:t>F</w:t></w:r></w:p></w:body></w:document>""",
+        )
+
+        val markdown = ApiFormatFix.formatContent(context, source, "docx", "md")
+            .toString(Charsets.UTF_8)
+
+        assertEquals("A\tB\nCD\nEF\n", markdown)
+        assertTrue("Removed" !in markdown)
+    }
+
+    @Test
     fun pdfBytesRoundTripThroughTextExtraction() {
         val context = RuntimeEnvironment.getApplication()
         val source = "# Summary\n\n- First item".toByteArray()
@@ -83,6 +167,69 @@ class ApiFormatFixTest {
         assertTrue("First item" in extracted)
         assertTrue("Summary" in markdown)
         assertTrue("First item" in markdown)
+    }
+
+    @Test
+    fun scannedPdfWithoutTextLayerReturnsEmptyText() {
+        val context = RuntimeEnvironment.getApplication()
+        val scannedPdf = PDDocument().use { document ->
+            document.addPage(PDPage())
+            ByteArrayOutputStream().also(document::save).toByteArray()
+        }
+
+        assertEquals(
+            "",
+            ApiFormatFix.formatContent(context, scannedPdf, "pdf", "md").toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
+    fun encryptedPdfsAreRejectedWithFormatContext() {
+        val context = RuntimeEnvironment.getApplication()
+        fun encryptedPdf(userPassword: String): ByteArray =
+            PDDocument().use { document ->
+                document.addPage(PDPage())
+                val permission = AccessPermission()
+                permission.setCanExtractContent(false)
+                val policy = StandardProtectionPolicy("owner", userPassword, permission)
+                policy.encryptionKeyLength = 128
+                document.protect(policy)
+                ByteArrayOutputStream().also(document::save).toByteArray()
+            }
+
+        val ownerOnly = encryptedPdf("")
+        val withUserPassword = encryptedPdf("user")
+
+        val ownerOnlyError = assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, ownerOnly, "pdf", "md")
+        }
+        assertTrue(ownerOnlyError.message!!.contains("encrypted PDFs are not supported"))
+
+        val userPasswordError = assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, withUserPassword, "pdf", "md")
+        }
+        assertTrue(userPasswordError.message!!.contains("Could not read PDF document"))
+    }
+
+    @Test
+    fun pdfOutputSupportsWinAnsiAndRejectsUnsupportedUnicode() {
+        val context = RuntimeEnvironment.getApplication()
+        val supported = ApiFormatFix.formatContent(
+            context,
+            "café € — “quoted”",
+            "md",
+            "pdf",
+        )
+        val extracted = PDDocument.load(ByteArrayInputStream(supported))
+            .use(PDFTextStripper()::getText)
+            .trim()
+        assertEquals("café € — “quoted”", extracted)
+
+        for (text in listOf("Привет", "😀")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ApiFormatFix.formatContent(context, text, "md", "pdf")
+            }
+        }
     }
 
     @Test
@@ -117,6 +264,21 @@ class ApiFormatFixTest {
         } catch (error: IllegalArgumentException) {
             assertTrue(error.message!!.contains("Unknown preset"))
         }
+    }
+
+    @Test
+    fun truncatedDocxArchiveFailsWithFormatContext() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = docxWithDocumentXml(
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Document text</w:t></w:r></w:p></w:body></w:document>""",
+        )
+        val truncated = source.copyOf(source.size - 22)
+
+        val error = assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, truncated, "docx", "md")
+        }
+
+        assertTrue(error.message!!.contains("Could not read DOCX document"))
     }
 
     @Test
@@ -231,6 +393,11 @@ class ApiFormatFixTest {
             ApiFormatFix.formatContent(context, "not a PDF".toByteArray(), "pdf", "md")
         }
         assertTrue(pdfError.message!!.contains("Could not read PDF document"))
+
+        val truncatedPdfError = assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, "%PDF-1.7\n".toByteArray(), "pdf", "md")
+        }
+        assertTrue(truncatedPdfError.message!!.contains("Could not read PDF document"))
     }
 
     @Test
@@ -282,12 +449,17 @@ class ApiFormatFixTest {
         }
     }
 
-    private fun docxWithDocumentXml(xml: String): ByteArray =
+    private fun docxWithDocumentXml(xml: String, numberingXml: String? = null): ByteArray =
         ByteArrayOutputStream().also { output ->
             ZipOutputStream(output).use { zip ->
                 zip.putNextEntry(ZipEntry("word/document.xml"))
                 zip.write(xml.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
+                if (numberingXml != null) {
+                    zip.putNextEntry(ZipEntry("word/numbering.xml"))
+                    zip.write(numberingXml.toByteArray(Charsets.UTF_8))
+                    zip.closeEntry()
+                }
             }
         }.toByteArray()
 }

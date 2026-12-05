@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { unzipSync, strFromU8 } from "fflate";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { SaxesParser } from "saxes";
 
 import {
@@ -41,7 +42,7 @@ test("DOCX output round-trips headings, lists, and styles", async () => {
   assert.deepEqual([...bytes.subarray(0, 2)], [0x50, 0x4b]);
   assert.equal(
     await formatContent(bytes, ".docx", ".md"),
-    "# Summary\n\nBody text.\n\n- First item\n- One\n- Two\n",
+    "# Summary\n\nBody text.\n\n- First item\n\n1. One\n2. Two\n",
   );
   const html = await formatContent(bytes, ".docx", ".html");
   assert.match(html, /<h1>Summary<\/h1>/);
@@ -129,10 +130,64 @@ test("DOCX styles map to headings and lists", async () => {
   );
 });
 
+test("DOCX numbering preserves ordered, bulleted, and restarted lists", async () => {
+  const numbering =
+    `<w:numbering xmlns:w="${WORD_NS}">` +
+    '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>' +
+    '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>' +
+    '<w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>' +
+    '<w:num w:numId="8"><w:abstractNumId w:val="1"/></w:num>' +
+    '<w:num w:numId="9"><w:abstractNumId w:val="0"/></w:num>' +
+    '<w:num w:numId="10"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="4"/>' +
+    '<w:lvl w:ilvl="0"><w:start w:val="2"/><w:numFmt w:val="decimal"/></w:lvl></w:lvlOverride></w:num>' +
+    '<w:num w:numId="11"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="1">' +
+    '<w:lvl w:ilvl="1"><w:start w:val="7"/><w:numFmt w:val="decimal"/></w:lvl></w:lvlOverride></w:num>' +
+    "</w:numbering>";
+  const numberedItem = (text: string, numberId: number, level = 0): string =>
+    paragraph(
+      run(text),
+      `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${numberId}"/></w:numPr>`,
+    );
+  const bytes = docx(
+    numberedItem("First", 7) +
+      numberedItem("Second", 7) +
+      numberedItem("Bullet", 8) +
+      numberedItem("Restarted", 9) +
+      numberedItem("Started at four", 10) +
+      numberedItem("Nested level starts at seven", 11, 1),
+    undefined,
+    numbering,
+  );
+  const markdown = await formatContent(bytes, ".docx", ".md");
+  assert.equal(
+    markdown,
+    "1. First\n2. Second\n\n- Bullet\n\n1. Restarted\n\n4. Started at four\n\n7. Nested level starts at seven\n",
+  );
+  const html = await formatContent(bytes, ".docx", ".html");
+  assert.match(html, /<ol>\s*<li>First<\/li>\s*<li>Second<\/li>\s*<\/ol>/);
+  assert.match(html, /<ul>\s*<li>Bullet<\/li>\s*<\/ul>/);
+  assert.match(html, /<ol>\s*<li>Restarted<\/li>\s*<\/ol>/);
+  assert.match(html, /<ol start="4">\s*<li>Started at four<\/li>\s*<\/ol>/);
+
+  const renderedDocx = await formatContent(bytes, ".docx", ".docx");
+  assert.equal(await formatContent(renderedDocx, ".docx", ".md"), markdown);
+  const pdf = await formatContent(bytes, ".docx", ".pdf");
+  const loading = getDocument({ data: new Uint8Array(pdf) });
+  const pdfDocument = await loading.promise;
+  try {
+    const pdfText = (await pdfDocument.getPage(1)).getTextContent();
+    const content = (await pdfText).items.map((item) => "str" in item ? item.str : "").join("");
+    assert.match(content, /1\. Restarted/);
+    assert.match(content, /4\. Started at four/);
+  } finally {
+    await loading.destroy();
+  }
+});
+
 test("DOCX text keeps tabs and breaks but not tab stops, text boxes, or deleted text", async () => {
   const bytes = docx(
     paragraph(
-      run("A") + "<w:r><w:tab/><w:t>B</w:t><w:br/><w:t>C</w:t><w:br w:type=\"page\"/><w:noBreakHyphen/></w:r>",
+      run("A") + "<w:r><w:tab/><w:t>B</w:t><w:br/><w:t>C</w:t><w:br w:type=\"page\"/><w:noBreakHyphen/><w:cr/><w:t>D</w:t></w:r>",
       '<w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs>',
     ) +
       paragraph(
@@ -147,13 +202,17 @@ test("DOCX text keeps tabs and breaks but not tab stops, text boxes, or deleted 
 
   assert.deepEqual(
     readDocx(bytes).blocks.map((block) => block.text),
-    ["A\tB\nC-", "Anchor", "Cell"],
+    ["A\tB\nC-\nD", "Anchor", "Cell"],
   );
 });
 
 test("malformed DOCX files have concise format errors", async () => {
   await assert.rejects(
     formatContent(encode("not a DOCX"), ".docx", ".md"),
+    (error) => error instanceof DocumentParseError && /^Could not read DOCX document/.test(error.message),
+  );
+  await assert.rejects(
+    formatContent(docx(paragraph(run("Document text"))).slice(0, -22), ".docx", ".md"),
     (error) => error instanceof DocumentParseError && /^Could not read DOCX document/.test(error.message),
   );
   await assert.rejects(

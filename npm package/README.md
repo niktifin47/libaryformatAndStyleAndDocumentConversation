@@ -139,7 +139,7 @@ The formats, presets, palettes, safety scan, and error behavior match the Python
 - DOCX and ODT are read and DOCX is written without extra packages; only PDF needs optional packages (`pdfkit` to write, `pdfjs-dist` to read).
 - HTML is tokenized by `htmlparser2`, so `<br>` is always a single line break and malformed nesting follows HTML5 implied-close rules.
 - RTF `\par` separates paragraphs (Python merges consecutive paragraphs), and RTF code pages that Node's `TextDecoder` does not know (for example 437 and 850) fall back to Windows-1252.
-- Text inside DOCX tables is extracted as separate paragraphs, and each ordered list in DOCX output restarts at 1.
+- DOCX numbering definitions preserve ordered versus bulleted list type; separate numbering instances are represented in HTML, DOCX, and PDF output and by explicit numeric markers in Markdown. Nested list levels are flattened. Text inside DOCX tables is extracted as separate paragraphs, and separate ordered lists in DOCX output retain their start value (defaulting to 1).
 - Characters XML or the built-in PDF fonts cannot represent are replaced (`U+FFFD` in DOCX, `?` in PDF).
 - `maxDecompressedBytes` is an additional limit.
 

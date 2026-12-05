@@ -41,12 +41,13 @@ export function zip(entries: Record<string, string>): Uint8Array {
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-export function docx(bodyXml: string, stylesXml?: string): Uint8Array {
+export function docx(bodyXml: string, stylesXml?: string, numberingXml?: string): Uint8Array {
   return zip({
     "word/document.xml": `<w:document xmlns:w="${W}"><w:body>${bodyXml}</w:body></w:document>`,
     ...(stylesXml === undefined
       ? {}
       : { "word/styles.xml": `<w:styles xmlns:w="${W}">${stylesXml}</w:styles>` }),
+    ...(numberingXml === undefined ? {} : { "word/numbering.xml": numberingXml }),
   });
 }
 

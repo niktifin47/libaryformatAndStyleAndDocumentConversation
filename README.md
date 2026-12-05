@@ -102,9 +102,15 @@ Supported inputs: `.md`, `.cv`, `.txt`, `.html`, `.rst`, `.tex`, `.rtf`, `.odt`,
 
 Supported outputs: `.md`, `.cv`, `.html`, `.docx`, and `.pdf`.
 
-HTML, reStructuredText, and TeX readers extract common visible text and headings; they do not preserve layout or every markup construct. RTF and ODT readers preserve extracted text only. RTF decoding honors declared ANSI code pages with tolerant fallback for malformed/unknown legacy encodings. DOCX and PDF input/output also extract/rebuild text and do not preserve original page layout, images, tables, embedded content, or advanced formatting. DOCX uses `python-docx`; PDF input uses `pypdf`; PDF output uses ReportLab; RTF uses `striprtf`; ODT uses `odfpy`. Optional imports remain lazy, and a missing dependency names the extra to install.
+HTML, reStructuredText, and TeX readers extract common visible text and headings; they do not preserve layout or every markup construct. Python and npm HTML readers decode character references and omit `<head>`, `<script>`, `<style>`, `<template>`, and comments. Android does not read HTML input.
 
-PDF input is text extraction only. A scanned PDF without a text layer produces empty text; OCR is not included.
+RTF and ODT readers preserve extracted text only. RTF honors supported ANSI code pages, falls back to Windows-1252 for unknown declarations, and tolerates malformed legacy byte sequences.
+
+DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, images, tables, embedded content, or advanced formatting. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops.
+
+PDF input rejects encrypted PDFs with a contextual error. A scanned PDF without a text layer produces empty text; OCR is not included.
+
+Python uses `python-docx` for DOCX, `pypdf` for PDF input, ReportLab for PDF output, `striprtf` for RTF, and `odfpy` for ODT. Optional imports remain lazy, and a missing dependency names the extra to install.
 
 Applications can query the immutable format matrix and supported-extension sets instead of maintaining their own lists:
 
@@ -168,7 +174,7 @@ val markdown = ApiFormatFix.formatContent(
 )
 ```
 
-All limits default to `null` (unlimited). `maxDecompressedBytes` bounds the DOCX `word/document.xml` entry; it does not cap total ZIP expansion. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
+All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml` and `word/numbering.xml` entries; it does not cap total ZIP expansion. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
 
 ## npm and Node.js
 
@@ -203,6 +209,8 @@ Built-in presets:
 | `friendly` | Arial | 11 pt | `teal` |
 
 Built-in color schemes include `navy`, `teal`, and 100 distinct generated palettes, `spectrum-001` through `spectrum-100`. In Python, `format_file` also accepts custom `Template` and `ColorScheme` objects. Use `font_family` in Python or `--font-family` in the CLI to choose among the supported font-family names. Twenty-one additional freely licensed font family names are provided: Alegreya, Atkinson Hyperlegible, Carlito, DejaVu Sans, Fira Sans, IBM Plex Sans, Inter, Lato, Liberation Sans, Merriweather, Montserrat, Noto Sans, Noto Serif, Nunito, Open Sans, PT Sans, Poppins, Roboto, Source Sans 3, Source Serif 4, and Ubuntu. Arial and Times New Roman remain available for compatibility. The library does not bundle font files; font availability depends on the target system. PDF output uses ReportLab's built-in Helvetica or Times family, so other selected font names do not embed or provide fonts for PDF output.
+
+PDF output uses built-in fonts with limited Unicode coverage. Python delegates glyph substitution to ReportLab. The npm package replaces characters outside Windows-1252 with `?`, while Android's PDFBox can raise `IllegalArgumentException` for unsupported characters.
 
 ### OKLCH palettes
 

@@ -1,3 +1,4 @@
+import codecs
 import html
 import math
 import re
@@ -8,7 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import BinaryIO
 from xml.sax.saxutils import escape
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 from .color import OklchPalette
 from .errors import DocumentParseError, ResourceLimitError
@@ -56,6 +57,7 @@ SUPPORTED_OUTPUT_FORMATS = frozenset(
 )
 _SUPPORTED_INPUTS = SUPPORTED_INPUT_FORMATS
 _SUPPORTED_OUTPUTS = SUPPORTED_OUTPUT_FORMATS
+_MAX_ODT_SPACES_PER_ELEMENT = 1000
 
 
 def get_format_capabilities() -> Mapping[str, FormatCapability]:
@@ -187,6 +189,7 @@ def _load_binary_document(
         try:
             from docx import Document as WordDocument
             from docx.opc.exceptions import PackageNotFoundError
+            from docx.oxml.ns import qn
             from lxml.etree import XMLSyntaxError
         except ImportError as error:
             raise ImportError(
@@ -197,6 +200,60 @@ def _load_binary_document(
             word_document = WordDocument(source)
         except (BadZipFile, PackageNotFoundError, XMLSyntaxError) as error:
             raise DocumentParseError(f"Could not read DOCX document: {error}") from error
+        numbering = {}
+        numbering_element = word_document.part.numbering_part.element
+        abstract_levels = {}
+        for abstract in numbering_element.findall(qn("w:abstractNum")):
+            abstract_id = abstract.get(qn("w:abstractNumId"))
+            if abstract_id is None:
+                continue
+            levels = {}
+            for level in abstract.findall(qn("w:lvl")):
+                level_id = level.get(qn("w:ilvl"), "0")
+                num_format = level.find(qn("w:numFmt"))
+                start = level.find(qn("w:start"))
+                try:
+                    start_value = int(start.get(qn("w:val"))) if start is not None else 1
+                except (TypeError, ValueError):
+                    start_value = 1
+                levels[level_id] = (
+                    num_format.get(qn("w:val")) if num_format is not None else None,
+                    start_value,
+                )
+            abstract_levels[abstract_id] = levels
+        for number in numbering_element.findall(qn("w:num")):
+            num_id = number.get(qn("w:numId"))
+            abstract_id_element = number.find(qn("w:abstractNumId"))
+            if num_id is None or abstract_id_element is None:
+                continue
+            abstract_id = abstract_id_element.get(qn("w:val"))
+            levels = dict(abstract_levels.get(abstract_id, {}))
+            for override in number.findall(qn("w:lvlOverride")):
+                level_id = override.get(qn("w:ilvl"), "0")
+                level = override.find(qn("w:lvl"))
+                existing_format, existing_start = levels.get(level_id, (None, 1))
+                num_format = level.find(qn("w:numFmt")) if level is not None else None
+                start = level.find(qn("w:start")) if level is not None else None
+                start_override = override.find(qn("w:startOverride"))
+                try:
+                    start_value = int(
+                        start_override.get(qn("w:val"))
+                        if start_override is not None
+                        else start.get(qn("w:val"))
+                        if start is not None
+                        else existing_start
+                    )
+                except (TypeError, ValueError):
+                    start_value = existing_start
+                levels[level_id] = (
+                    num_format.get(qn("w:val")) if num_format is not None else existing_format,
+                    start_value,
+                )
+            for level_id, (num_format, start_value) in levels.items():
+                numbering[(num_id, level_id)] = (
+                    "list_item" if num_format == "bullet" else "ordered_item",
+                    start_value,
+                )
         blocks = []
         text_size = 0
         for paragraph in word_document.paragraphs:
@@ -209,14 +266,54 @@ def _load_binary_document(
                 match = re.search(r"\d+", style)
                 level = min(int(match.group()) if match else 1, 6)
                 kind = f"heading{level}"
-            elif (
-                "list" in style
-                or paragraph._p.pPr is not None
-                and paragraph._p.pPr.numPr is not None
-            ):
-                kind = "list_item"
             else:
-                kind = "paragraph"
+                properties = paragraph._p.pPr
+                number_properties = properties.numPr if properties is not None else None
+                if number_properties is None:
+                    style_properties = paragraph.style._element.pPr
+                    number_properties = (
+                        style_properties.numPr if style_properties is not None else None
+                    )
+                num_id = (
+                    str(number_properties.numId.val)
+                    if number_properties is not None and number_properties.numId is not None
+                    else None
+                )
+                level_id = (
+                    str(number_properties.ilvl.val)
+                    if number_properties is not None and number_properties.ilvl is not None
+                    else "0"
+                )
+                definition = numbering.get((num_id, level_id)) if num_id is not None else None
+                if definition is not None:
+                    kind = definition[0]
+                elif "list" in style or number_properties is not None:
+                    kind = (
+                        "ordered_item"
+                        if "number" in style or "ordered" in style
+                        else "list_item"
+                    )
+                else:
+                    kind = "paragraph"
+
+                list_group = (
+                    num_id
+                    if definition is not None and kind in {"list_item", "ordered_item"}
+                    else None
+                )
+                list_start = None
+                if kind == "ordered_item" and definition is not None:
+                    previous = blocks[-1] if blocks else None
+                    if (
+                        previous is None
+                        or previous.kind != kind
+                        or previous.list_group != list_group
+                    ):
+                        list_start = definition[1]
+                blocks.append(
+                    DocumentBlock(kind, paragraph.text, list_group=list_group, list_start=list_start)
+                )
+                continue
             blocks.append(DocumentBlock(kind, paragraph.text))
         return Document(tuple(blocks))
 
@@ -228,8 +325,44 @@ def _load_binary_document(
                 "Reading RTF requires striprtf. Install it with `pip install LFSDC[rtf]`."
             ) from error
         raw = source.read_bytes() if isinstance(source, Path) else source.read()
-        codepage = re.search(rb"\\ansicpg(\d+)", raw)
-        encoding = f"cp{codepage.group(1).decode('ascii')}" if codepage else "cp1252"
+        codepage_pattern = re.compile(rb"ansicpg(\d+)")
+        normalized = bytearray()
+        copied = 0
+        index = 0
+        encoding = "cp1252"
+        has_declared_codepage = False
+        changed = False
+        while index < len(raw):
+            if raw[index] != 0x5c:
+                index += 1
+                continue
+            slash_start = index
+            while index < len(raw) and raw[index] == 0x5c:
+                index += 1
+            slash_count = index - slash_start
+            if slash_count % 2 == 0:
+                continue
+            match = codepage_pattern.match(raw, index)
+            if match is None:
+                continue
+            declared_encoding = f"cp{match.group(1).decode('ascii')}"
+            try:
+                codecs.lookup(declared_encoding)
+            except LookupError:
+                if not has_declared_codepage:
+                    encoding = "cp1252"
+                normalized.extend(raw[copied : index - 1])
+                normalized.extend(b"\\ansicpg1252")
+                copied = match.end()
+                changed = True
+            else:
+                if not has_declared_codepage:
+                    encoding = declared_encoding
+            has_declared_codepage = True
+            index = match.end()
+        if changed:
+            normalized.extend(raw[copied:])
+            raw = bytes(normalized)
         try:
             rtf_text = raw.decode(encoding, errors="replace")
         except LookupError:
@@ -248,24 +381,58 @@ def _load_binary_document(
     if suffix == ".odt":
         try:
             from xml.parsers.expat import ExpatError
+            from xml.sax import SAXException, handler
 
+            from defusedxml.common import DefusedXmlException
+            from defusedxml.sax import make_parser
+            from odf.namespaces import TEXTNS
             from odf.opendocument import load
-            from odf.teletype import extractText
         except ImportError as error:
             raise ImportError(
                 "Reading ODT requires odfpy. Install it with `pip install LFSDC[odt]`."
             ) from error
         try:
+            parser = make_parser()
+            parser.setFeature(handler.feature_namespaces, 1)
+            parser.setFeature(handler.feature_external_ges, 0)
+            parser.setContentHandler(handler.ContentHandler())
+            parser.setErrorHandler(handler.ErrorHandler())
+            with ZipFile(source) as archive:
+                parser.parse(archive.open("content.xml"))
             odt_document = load(str(source)) if isinstance(source, Path) else load(source)
-        except (BadZipFile, ExpatError, KeyError) as error:
+        except (BadZipFile, DefusedXmlException, ExpatError, KeyError, SAXException) as error:
             raise DocumentParseError(f"Could not read ODT document: {error}") from error
         blocks = []
+
+        def extract_text(element: object) -> str:
+            text_parts = []
+            for child in getattr(element, "childNodes", ()):
+                if child.nodeType == child.TEXT_NODE:
+                    text_parts.append(child.data)
+                elif child.nodeType == child.ELEMENT_NODE:
+                    qname = getattr(child, "qname", (None, None))
+                    if qname == (TEXTNS, "s"):
+                        raw_count = child.getAttribute("c")
+                        try:
+                            count = int(raw_count) if raw_count else 1
+                        except ValueError:
+                            count = 1
+                        text_parts.append(
+                            " " * min(max(count, 0), _MAX_ODT_SPACES_PER_ELEMENT)
+                        )
+                    elif qname == (TEXTNS, "tab"):
+                        text_parts.append("\t")
+                    elif qname == (TEXTNS, "line-break"):
+                        text_parts.append("\n")
+                    else:
+                        text_parts.append(extract_text(child))
+            return "".join(text_parts)
 
         def append_text_blocks(element: object) -> None:
             for child in getattr(element, "childNodes", ()):
                 tag = getattr(child, "qname", (None, None))[1]
                 if tag in {"h", "p"}:
-                    text = extractText(child).strip()
+                    text = extract_text(child).strip()
                     if text:
                         if tag == "h":
                             level = int(child.getAttribute("outlinelevel") or "1")
@@ -367,19 +534,27 @@ def _inline_html(text: str) -> str:
 def _render_html(document: Document, template: Template, colors: ColorScheme) -> str:
     output = []
     list_kind = None
+    list_group = None
     for block in document.blocks:
         if block.kind in {"list_item", "ordered_item"}:
             next_list_kind = "ol" if block.kind == "ordered_item" else "ul"
-            if list_kind != next_list_kind:
+            if list_kind != next_list_kind or list_group != block.list_group:
                 if list_kind:
                     output.append(f"</{list_kind}>")
-                output.append(f"<{next_list_kind}>")
+                start = (
+                    f' start="{block.list_start}"'
+                    if next_list_kind == "ol" and block.list_start not in {None, 1}
+                    else ""
+                )
+                output.append(f"<{next_list_kind}{start}>")
                 list_kind = next_list_kind
+                list_group = block.list_group
             output.append(f"<li>{_inline_html(block.text)}</li>")
             continue
         if list_kind:
             output.append(f"</{list_kind}>")
             list_kind = None
+            list_group = None
         if block.kind.startswith("heading"):
             level = int(block.kind.removeprefix("heading"))
             output.append(f"<h{level}>{_inline_html(block.text)}</h{level}>")
@@ -412,15 +587,17 @@ def _render_html(document: Document, template: Template, colors: ColorScheme) ->
 def _render_markdown(document: Document) -> str:
     output = []
     list_kind = None
+    list_group = None
     ordered_number = 0
     for block in document.blocks:
         if block.kind in {"list_item", "ordered_item"}:
             next_list_kind = block.kind
-            if list_kind != next_list_kind:
+            if list_kind != next_list_kind or list_group != block.list_group:
                 if list_kind:
                     output.append("")
                 list_kind = next_list_kind
-                ordered_number = 0
+                list_group = block.list_group
+                ordered_number = (block.list_start or 1) - 1
             if block.kind == "ordered_item":
                 ordered_number += 1
                 output.append(f"{ordered_number}. {block.text}")
@@ -430,6 +607,7 @@ def _render_markdown(document: Document) -> str:
         if list_kind:
             output.append("")
             list_kind = None
+            list_group = None
         if block.kind.startswith("heading"):
             level = int(block.kind.removeprefix("heading"))
             output.extend(("#" * level + " " + block.text, ""))
@@ -495,15 +673,36 @@ def _render_docx(
         )
         heading_style.font.color.rgb = RGBColor.from_string(colors.heading.lstrip("#"))
 
+    numbering = word_document.part.numbering_part.element
+    number_style = word_document.styles["List Number"]._element.pPr.numPr
+    number_style_id = number_style.numId.val
+    abstract_num_id = numbering.num_having_numId(number_style_id).abstractNumId.val
+    ordered_num_id = None
+    ordered_group = None
+    in_ordered_list = False
     for block in document.blocks:
         if block.kind == "list_item":
+            in_ordered_list = False
             paragraph = word_document.add_paragraph(style="List Bullet")
         elif block.kind == "ordered_item":
+            if not in_ordered_list or ordered_group != block.list_group:
+                number = numbering.add_num(abstract_num_id)
+                ordered_num_id = number.numId
+                start = block.list_start or 1
+                if start != 1:
+                    number.add_lvlOverride(0).add_startOverride(start)
+                ordered_group = block.list_group
+            in_ordered_list = True
             paragraph = word_document.add_paragraph(style="List Number")
+            num_pr = paragraph._p.get_or_add_pPr().get_or_add_numPr()
+            num_pr.get_or_add_ilvl().val = 0
+            num_pr.get_or_add_numId().val = ordered_num_id
         elif block.kind.startswith("heading"):
+            in_ordered_list = False
             level = min(int(block.kind.removeprefix("heading")), 6)
             paragraph = word_document.add_paragraph(style=f"Heading {level}")
         else:
+            in_ordered_list = False
             paragraph = word_document.add_paragraph()
         for text, strong in _strong_spans(block.text):
             run = paragraph.add_run(text)
@@ -541,6 +740,7 @@ def _render_pdf(
     )
     story = []
     ordered_number = 0
+    ordered_group = None
     def pdf_markup(text: str) -> str:
         return "".join(
             f'<font color="{colors.accent}"><b>{escape(part)}</b></font>'
@@ -551,6 +751,7 @@ def _render_pdf(
     for block in document.blocks:
         if block.kind.startswith("heading"):
             ordered_number = 0
+            ordered_group = None
             level = min(int(block.kind.removeprefix("heading")), 6)
             heading_style = ParagraphStyle(
                 f"DocumentHeading{level}",
@@ -564,15 +765,20 @@ def _render_pdf(
             story.append(Paragraph(pdf_markup(block.text), heading_style))
         elif block.kind in {"list_item", "ordered_item"}:
             if block.kind == "ordered_item":
+                if ordered_group != block.list_group:
+                    ordered_number = (block.list_start or 1) - 1
+                    ordered_group = block.list_group
                 ordered_number += 1
                 marker = f"{ordered_number}."
             else:
                 ordered_number = 0
+                ordered_group = None
                 marker = "&bull;"
             story.append(Paragraph(f"{marker} {pdf_markup(block.text)}", body_style))
             story.append(Spacer(1, 3))
         else:
             ordered_number = 0
+            ordered_group = None
             story.append(Paragraph(pdf_markup(block.text), body_style))
             story.append(Spacer(1, 6))
     target = str(output_path) if isinstance(output_path, Path) else output_path

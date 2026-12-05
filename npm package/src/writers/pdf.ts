@@ -90,18 +90,29 @@ export async function renderPdf(document: Document, style: ResolvedStyle): Promi
 
   try {
     let orderedNumber = 0;
+    let orderedGroup: string | undefined;
     for (const block of document.blocks) {
       if (block.kind.startsWith("heading")) {
         orderedNumber = 0;
+        orderedGroup = undefined;
         const level = Math.min(Number(block.kind.slice("heading".length)), 6);
         write(block.text, boldFont, headingSizePt(template, level), colors.heading, 10, 6);
       } else if (block.kind === "list_item" || block.kind === "ordered_item") {
         let marker = "\u2022";
-        if (block.kind === "ordered_item") marker = `${++orderedNumber}.`;
-        else orderedNumber = 0;
+        if (block.kind === "ordered_item") {
+          if (orderedGroup !== block.listGroup) {
+            orderedNumber = (block.listStart ?? 1) - 1;
+            orderedGroup = block.listGroup;
+          }
+          marker = `${++orderedNumber}.`;
+        } else {
+          orderedNumber = 0;
+          orderedGroup = undefined;
+        }
         write(`${marker} ${block.text}`, bodyFont, template.fontSizePt, colors.text, 0, 3);
       } else {
         orderedNumber = 0;
+        orderedGroup = undefined;
         write(block.text, bodyFont, template.fontSizePt, colors.text, 0, 6);
       }
     }
