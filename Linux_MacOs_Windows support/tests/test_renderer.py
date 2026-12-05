@@ -105,16 +105,58 @@ def test_rtf_and_odt_inputs_extract_text(tmp_path: Path):
     odt_document = OpenDocumentText()
     heading = H(outlinelevel="1")
     heading.addText("ODT title")
+    deep_heading = H(outlinelevel="9")
+    deep_heading.addText("Deep title")
     paragraph = P()
     paragraph.addText("ODT text")
     odt_document.text.addElement(heading)
+    odt_document.text.addElement(deep_heading)
     odt_document.text.addElement(paragraph)
     odt_document.save(str(odt_path))
 
     rendered = format_content(odt_path.read_bytes(), ".odt", ".md")
 
     assert "Bold text" in rtf
-    assert rendered == "# ODT title\n\nODT text\n"
+    assert rendered == "# ODT title\n\n###### Deep title\n\nODT text\n"
+
+
+def test_odt_whitespace_expansion_is_bounded_and_preserves_tabs():
+    from odf.opendocument import OpenDocumentText
+    from odf.text import P, S, Tab
+
+    odt_document = OpenDocumentText()
+    paragraph = P()
+    paragraph.addText("before")
+    paragraph.addElement(S(c=1001))
+    paragraph.addText("after")
+    paragraph.addElement(Tab())
+    paragraph.addText("last")
+    odt_document.text.addElement(paragraph)
+    source = BytesIO()
+    odt_document.save(source)
+
+    rendered = format_content(source.getvalue(), ".odt", ".md")
+
+    assert rendered == f"before{' ' * 1000}after\tlast\n"
+
+
+def test_malformed_odt_content_xml_is_reported_with_format_context():
+    from zipfile import ZipFile
+
+    from odf.opendocument import OpenDocumentText
+
+    source = BytesIO()
+    OpenDocumentText().save(source)
+    malformed = BytesIO()
+    with ZipFile(source) as original, ZipFile(malformed, "w") as rewritten:
+        for item in original.infolist():
+            contents = original.read(item.filename)
+            if item.filename == "content.xml":
+                contents = b"<broken"
+            rewritten.writestr(item, contents)
+
+    with pytest.raises(DocumentParseError, match="Could not read ODT document"):
+        format_content(malformed.getvalue(), ".odt", ".md")
 
 
 @pytest.mark.parametrize(
@@ -135,6 +177,23 @@ def test_rtf_input_falls_back_for_unknown_ansi_codepage():
     source = b"{\\rtf1\\ansi\\ansicpg999999 text}"
 
     assert format_content(source, ".rtf", ".md") == "text\n"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        b"{\\rtf1\\ansi\\ansicpg999999 \\'e9}",
+        b"{\\rtf1\\ansi\\ansicpg1251 {\\b\\ansicpg999999 \\'e9}}",
+    ],
+)
+def test_rtf_unknown_codepage_hex_escapes_fall_back_to_windows_1252(source: bytes):
+    assert format_content(source, ".rtf", ".md") == "é\n"
+
+
+def test_rtf_fallback_does_not_rewrite_escaped_codepage_text():
+    source = b"{\\rtf1 literal \\\\ansicpg1251 caf\xe9}"
+
+    assert format_content(source, ".rtf", ".md") == "literal \\ansicpg1251 café\n"
 
 
 def test_rtf_input_respects_max_input_bytes():
@@ -261,6 +320,17 @@ def test_scanned_pdf_without_text_layer_returns_empty_text():
     assert format_content(output.getvalue(), ".pdf", ".md") == ""
 
 
+def test_pdf_output_does_not_preserve_unsupported_unicode_with_builtin_fonts():
+    from pypdf import PdfReader
+
+    pdf = format_content("ASCII café € — “quoted” Привет 😀", ".md", ".pdf")
+    extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text()
+
+    assert extracted.startswith("ASCII café € — “quoted” ")
+    assert "Привет" not in extracted
+    assert "😀" not in extracted
+
+
 def test_malformed_pdf_error_includes_source_path(tmp_path: Path):
     source = tmp_path / "broken.pdf"
     source.write_bytes(b"not a PDF")
@@ -293,6 +363,18 @@ def test_malformed_docx_xml_has_a_concise_format_error():
         format_content(malformed.getvalue(), ".docx", ".md")
 
 
+def test_truncated_docx_archive_has_a_concise_format_error():
+    from docx import Document as WordDocument
+
+    source = BytesIO()
+    document = WordDocument()
+    document.add_paragraph("Document text")
+    document.save(source)
+
+    with pytest.raises(DocumentParseError, match="Could not read DOCX document"):
+        format_content(source.getvalue()[:-22], ".docx", ".md")
+
+
 def test_docx_split_runs_preserve_unicode_and_escape_html():
     from docx import Document as WordDocument
 
@@ -307,6 +389,91 @@ def test_docx_split_runs_preserve_unicode_and_escape_html():
 
     assert "<p>caf\u00e9 &lt;script&gt;alert(1)&lt;/script&gt;</p>" in rendered
     assert "<script>" not in rendered
+
+
+def test_docx_numbering_preserves_order_bullets_and_restarts():
+    from zipfile import ZipFile
+
+    from docx import Document as WordDocument
+
+    source_document = WordDocument()
+    for text, number_id in (
+        ("First", 7),
+        ("Second", 7),
+        ("Bullet", 8),
+        ("Restarted", 9),
+        ("Started at four", 10),
+    ):
+        paragraph = source_document.add_paragraph()
+        paragraph.add_run(text)
+        numbering = paragraph._p.get_or_add_pPr().get_or_add_numPr()
+        numbering.get_or_add_ilvl().val = 0
+        numbering.get_or_add_numId().val = number_id
+    source = BytesIO()
+    source_document.save(source)
+
+    numbering_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+  <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+  <w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>
+  <w:num w:numId="8"><w:abstractNumId w:val="1"/></w:num>
+  <w:num w:numId="9"><w:abstractNumId w:val="0"/></w:num>
+  <w:num w:numId="10"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="4"/>
+    <w:lvl w:ilvl="0"><w:start w:val="2"/><w:numFmt w:val="decimal"/></w:lvl>
+  </w:lvlOverride></w:num>
+</w:numbering>"""
+    numbered_source = BytesIO()
+    with ZipFile(source) as source_archive, ZipFile(numbered_source, "w") as target_archive:
+        for item in source_archive.infolist():
+            contents = (
+                numbering_xml
+                if item.filename == "word/numbering.xml"
+                else source_archive.read(item.filename)
+            )
+            target_archive.writestr(item, contents)
+
+    data = numbered_source.getvalue()
+    markdown = format_content(data, ".docx", ".md")
+    assert markdown == (
+        "1. First\n2. Second\n\n- Bullet\n\n1. Restarted\n\n4. Started at four\n"
+    )
+    html = format_content(data, ".docx", ".html")
+    assert "<ol>\n<li>First</li>\n<li>Second</li>\n</ol>" in html
+    assert "<ul>\n<li>Bullet</li>\n</ul>" in html
+    assert "<ol>\n<li>Restarted</li>\n</ol>" in html
+    assert '<ol start="4">\n<li>Started at four</li>\n</ol>' in html
+
+    rendered_docx = format_content(data, ".docx", ".docx")
+    assert format_content(rendered_docx, ".docx", ".md") == markdown
+    from pypdf import PdfReader
+
+    pdf = format_content(data, ".docx", ".pdf")
+    pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf)).pages)
+    assert "1. Restarted" in pdf_text
+    assert "4. Started at four" in pdf_text
+
+
+def test_docx_preserves_tabs_and_breaks_and_omits_deleted_text():
+    from zipfile import ZipFile
+
+    from docx import Document as WordDocument
+
+    original = BytesIO()
+    WordDocument().save(original)
+    source = BytesIO()
+    document_xml = b"""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>A</w:t><w:tab/><w:t>B</w:t><w:br/><w:t>C</w:t><w:br w:type="page"/><w:t>D</w:t><w:cr/><w:t>E</w:t></w:r><w:del><w:r><w:delText>Removed</w:delText></w:r></w:del><w:r><w:t>F</w:t></w:r></w:p></w:body></w:document>"""
+    with ZipFile(original) as archive, ZipFile(source, "w") as rewritten:
+        for item in archive.infolist():
+            contents = archive.read(item.filename)
+            if item.filename == "word/document.xml":
+                contents = document_xml
+            rewritten.writestr(item, contents)
+
+    rendered = format_content(source.getvalue(), ".docx", ".md")
+
+    assert rendered == "A\tB\nCD\nEF\n"
+    assert "Removed" not in rendered
 
 
 def test_malformed_odt_is_reported_with_format_context():

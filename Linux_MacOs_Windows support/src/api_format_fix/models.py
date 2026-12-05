@@ -50,6 +50,8 @@ class Template:
 class DocumentBlock:
     kind: str
     text: str
+    list_group: str | None = None
+    list_start: int | None = None
 
 
 @dataclass(frozen=True)

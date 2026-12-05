@@ -83,7 +83,19 @@ data class FormatColorScheme(
     val background: String = "#ffffff",
 )
 
-private data class DocumentBlock(val kind: String, val text: String)
+private data class DocumentBlock(
+    val kind: String,
+    val text: String,
+    val listGroup: String? = null,
+    val listStart: Int? = null,
+)
+
+private data class NumberingDefinition(val kind: String, val start: Int)
+private data class NumberingOverride(val kind: String? = null, val start: Int? = null)
+private data class NumberingList(
+    var abstractId: String? = null,
+    val overrides: MutableMap<Int, NumberingOverride> = mutableMapOf(),
+)
 
 private data class DocumentStyle(val template: FormatTemplate, val colors: FormatColorScheme)
 
@@ -545,13 +557,15 @@ object ApiFormatFix {
     private fun renderMarkdown(document: List<DocumentBlock>): String {
         val output = mutableListOf<String>()
         var listKind: String? = null
+        var listGroup: String? = null
         var orderedNumber = 0
         for (block in document) {
             if (block.kind == "list_item" || block.kind == "ordered_item") {
-                if (listKind != block.kind) {
+                if (listKind != block.kind || listGroup != block.listGroup) {
                     if (listKind != null) output += ""
                     listKind = block.kind
-                    orderedNumber = 0
+                    listGroup = block.listGroup
+                    orderedNumber = (block.listStart ?: 1) - 1
                 }
                 if (block.kind == "ordered_item") {
                     orderedNumber++
@@ -564,6 +578,7 @@ object ApiFormatFix {
             if (listKind != null) {
                 output += ""
                 listKind = null
+                listGroup = null
             }
             if (block.kind.startsWith("heading")) {
                 val level = block.kind.removePrefix("heading").toInt()
@@ -580,13 +595,20 @@ object ApiFormatFix {
     private fun renderHtml(document: List<DocumentBlock>, style: DocumentStyle): String {
         val output = mutableListOf<String>()
         var listKind: String? = null
+        var listGroup: String? = null
         for (block in document) {
             if (block.kind == "list_item" || block.kind == "ordered_item") {
                 val nextKind = if (block.kind == "ordered_item") "ol" else "ul"
-                if (listKind != nextKind) {
+                if (listKind != nextKind || listGroup != block.listGroup) {
                     listKind?.let { output += "</$it>" }
-                    output += "<$nextKind>"
+                    val start = if (nextKind == "ol" && block.listStart != null && block.listStart != 1) {
+                        """ start="${block.listStart}""""
+                    } else {
+                        ""
+                    }
+                    output += "<$nextKind$start>"
                     listKind = nextKind
+                    listGroup = block.listGroup
                 }
                 output += "<li>${inlineHtml(block.text)}</li>"
                 continue
@@ -594,6 +616,7 @@ object ApiFormatFix {
             listKind?.let {
                 output += "</$it>"
                 listKind = null
+                listGroup = null
             }
             if (block.kind.startsWith("heading")) {
                 val level = block.kind.removePrefix("heading").toInt()
@@ -639,41 +662,63 @@ ${output.joinToString("\n")}
     }
 
     private fun parseDocx(data: ByteArray, limits: ResourceLimits?): List<DocumentBlock> {
-        val xml = try {
+        requireZipEndRecord(data)
+        var documentXml: ByteArray? = null
+        var numberingXml: ByteArray? = null
+        try {
             ZipInputStream(ByteArrayInputStream(data)).use { zip ->
-                var documentXml: ByteArray? = null
                 while (true) {
                     val entry = zip.nextEntry ?: break
-                    if (entry.name == "word/document.xml") {
-                        documentXml = readEntry(zip, limits?.maxDecompressedBytes)
-                        break
+                    when (entry.name) {
+                        "word/document.xml" -> documentXml = readEntry(zip, limits?.maxDecompressedBytes)
+                        "word/numbering.xml" -> numberingXml = readEntry(zip, limits?.maxDecompressedBytes)
                     }
                 }
-                documentXml
             }
         } catch (error: IOException) {
             throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
-        } ?: throw DocumentParseException("Could not read DOCX document: missing word/document.xml.")
+        }
+        val xml = documentXml
+            ?: throw DocumentParseException("Could not read DOCX document: missing word/document.xml.")
 
         try {
+            val numbering = numberingXml?.let(::parseNumbering).orEmpty()
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
             parser.setInput(ByteArrayInputStream(xml), "UTF-8")
             val blocks = mutableListOf<DocumentBlock>()
             var extractedChars = 0L
             var insideParagraph = false
+            var runDepth = 0
+            var deletedDepth = 0
             var hasNumbering = false
+            var numId: String? = null
+            var numberingLevel = 0
             var paragraphStyle = ""
             var paragraphText = StringBuilder()
+            fun appendParagraphText(text: String) {
+                extractedChars += text.codePointCount(0, text.length)
+                checkTextSize(extractedChars, ".docx", limits)
+                paragraphText.append(text)
+            }
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> when (parser.name) {
                         "p" -> {
                             insideParagraph = true
+                            runDepth = 0
+                            deletedDepth = 0
                             hasNumbering = false
+                            numId = null
+                            numberingLevel = 0
                             paragraphStyle = ""
                             paragraphText = StringBuilder()
+                        }
+                        "r" -> if (insideParagraph && deletedDepth == 0) runDepth = parser.depth
+                        "del" -> if (insideParagraph) {
+                            runDepth = 0
+                            deletedDepth = parser.depth
                         }
                         "pStyle" -> if (insideParagraph) {
                             paragraphStyle = parser.getAttributeValue(WORD_NAMESPACE, "val")
@@ -681,27 +726,69 @@ ${output.joinToString("\n")}
                                 ?: ""
                         }
                         "numPr" -> if (insideParagraph) hasNumbering = true
-                        "t" -> if (insideParagraph) {
-                            val text = parser.nextText()
-                            extractedChars += text.codePointCount(0, text.length)
-                            checkTextSize(extractedChars, ".docx", limits)
-                            paragraphText.append(text)
+                        "numId" -> if (insideParagraph) {
+                            numId = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                ?: parser.getAttributeValue(null, "val")
+                        }
+                        "ilvl" -> if (insideParagraph) {
+                            val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                ?: parser.getAttributeValue(null, "val")
+                            numberingLevel = value?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
+                        }
+                        "t" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            appendParagraphText(parser.nextText())
+                        }
+                        "tab", "ptab" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            appendParagraphText("\t")
+                        }
+                        "br" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            val type = parser.getAttributeValue(WORD_NAMESPACE, "type")
+                                ?: parser.getAttributeValue(null, "type")
+                            if (type == null || type == "textWrapping") appendParagraphText("\n")
+                        }
+                        "cr" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            appendParagraphText("\n")
                         }
                     }
-                    XmlPullParser.END_TAG -> if (parser.name == "p" && insideParagraph) {
-                        val heading = Regex("heading\\s*(\\d+)", RegexOption.IGNORE_CASE)
-                            .find(paragraphStyle)
-                        val kind = when {
-                            heading != null ->
-                                "heading${heading.groupValues[1].toInt().coerceIn(1, 6)}"
-                            hasNumbering || paragraphStyle.contains("list", ignoreCase = true) ->
-                                "list_item"
-                            else -> "paragraph"
+                    XmlPullParser.END_TAG -> when {
+                        parser.name == "del" && parser.depth == deletedDepth -> deletedDepth = 0
+                        parser.name == "r" && parser.depth == runDepth -> runDepth = 0
+                        parser.name == "p" && insideParagraph -> {
+                            val heading = Regex("heading\\s*(\\d+)", RegexOption.IGNORE_CASE)
+                                .find(paragraphStyle)
+                            val definition = numId?.let { numbering[it to numberingLevel] }
+                            val kind = when {
+                                heading != null ->
+                                    "heading${heading.groupValues[1].toInt().coerceIn(1, 6)}"
+                                definition != null -> definition.kind
+                                paragraphStyle.contains("list", ignoreCase = true) || hasNumbering ->
+                                    if (paragraphStyle.contains("number", ignoreCase = true) ||
+                                        paragraphStyle.contains("ordered", ignoreCase = true)
+                                    ) {
+                                        "ordered_item"
+                                    } else {
+                                        "list_item"
+                                    }
+                                else -> "paragraph"
+                            }
+                            if (paragraphText.isNotEmpty()) {
+                                val listGroup = numId.takeIf {
+                                    definition != null && (kind == "list_item" || kind == "ordered_item")
+                                }
+                                val previous = blocks.lastOrNull()
+                                val listStart = if (
+                                    kind == "ordered_item" &&
+                                    definition != null &&
+                                    (previous?.kind != kind || previous.listGroup != listGroup)
+                                ) {
+                                    definition.start
+                                } else {
+                                    null
+                                }
+                                blocks += DocumentBlock(kind, paragraphText.toString(), listGroup, listStart)
+                            }
+                            insideParagraph = false
                         }
-                        if (paragraphText.isNotEmpty()) {
-                            blocks += DocumentBlock(kind, paragraphText.toString())
-                        }
-                        insideParagraph = false
                     }
                 }
                 event = parser.next()
@@ -713,6 +800,150 @@ ${output.joinToString("\n")}
             throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
         }
     }
+
+    private fun parseNumbering(xml: ByteArray): Map<Pair<String, Int>, NumberingDefinition> {
+        val abstractLevels = mutableMapOf<String, MutableMap<Int, NumberingDefinition>>()
+        val numbers = mutableMapOf<String, NumberingList>()
+        val resolved = mutableMapOf<Pair<String, Int>, NumberingDefinition>()
+        var abstractId: String? = null
+        var numberId: String? = null
+        var overrideLevel: Int? = null
+        var levelIndex: Int? = null
+        var levelKind: String? = null
+        var levelStart: Int? = null
+        var levelIsOverride = false
+        try {
+            val parser = Xml.newPullParser()
+            parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            parser.setInput(ByteArrayInputStream(xml), "UTF-8")
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> when (parser.name) {
+                        "abstractNum" -> abstractId = parser.getAttributeValue(
+                            WORD_NAMESPACE,
+                            "abstractNumId",
+                        ) ?: parser.getAttributeValue(null, "abstractNumId")
+                        "num" -> {
+                            numberId = parser.getAttributeValue(WORD_NAMESPACE, "numId")
+                                ?: parser.getAttributeValue(null, "numId")
+                            numberId?.let { numbers[it] = NumberingList() }
+                            overrideLevel = null
+                        }
+                        "abstractNumId" -> if (numberId != null) {
+                            numbers[numberId]?.abstractId = parser.getAttributeValue(
+                                WORD_NAMESPACE,
+                                "val",
+                            ) ?: parser.getAttributeValue(null, "val")
+                        }
+                        "lvlOverride" -> if (numberId != null) {
+                            val value = parser.getAttributeValue(WORD_NAMESPACE, "ilvl")
+                                ?: parser.getAttributeValue(null, "ilvl")
+                            overrideLevel = value?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
+                        }
+                        "lvl" -> {
+                            val value = parser.getAttributeValue(WORD_NAMESPACE, "ilvl")
+                                ?: parser.getAttributeValue(null, "ilvl")
+                            levelIndex = value?.toIntOrNull()?.takeIf { it >= 0 } ?: overrideLevel ?: 0
+                            levelKind = null
+                            levelStart = null
+                            levelIsOverride = overrideLevel != null
+                        }
+                        "numFmt" -> if (levelIndex != null) {
+                            levelKind = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                ?: parser.getAttributeValue(null, "val")
+                        }
+                        "start" -> if (levelIndex != null) {
+                            val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                ?: parser.getAttributeValue(null, "val")
+                            levelStart = value?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+                        }
+                        "startOverride" -> if (numberId != null && overrideLevel != null) {
+                            val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                ?: parser.getAttributeValue(null, "val")
+                            val start = value?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+                            val current = numbers[numberId]?.overrides?.get(overrideLevel)
+                                ?: NumberingOverride()
+                            numbers[numberId]?.overrides?.set(
+                                overrideLevel!!,
+                                current.copy(start = start),
+                            )
+                        }
+                    }
+                    XmlPullParser.END_TAG -> when (parser.name) {
+                        "lvl" -> {
+                            val index = levelIndex
+                            if (index != null && levelIsOverride && numberId != null) {
+                                val current = numbers[numberId]?.overrides?.get(index)
+                                    ?: NumberingOverride()
+                                val kind = levelKind?.let {
+                                    if (it == "bullet") "list_item" else "ordered_item"
+                                }
+                                numbers[numberId]?.overrides?.set(
+                                    index,
+                                    current.copy(kind = kind ?: current.kind, start = current.start ?: levelStart),
+                                )
+                            } else if (index != null && abstractId != null) {
+                                abstractLevels.getOrPut(abstractId!!) { mutableMapOf() }[index] =
+                                    NumberingDefinition(
+                                        if (levelKind == "bullet") "list_item" else "ordered_item",
+                                        levelStart ?: 1,
+                                    )
+                            }
+                            levelIndex = null
+                            levelIsOverride = false
+                        }
+                        "lvlOverride" -> overrideLevel = null
+                        "num" -> {
+                            val id = numberId
+                            if (id != null) {
+                                val number = numbers[id]
+                                val levels = number?.abstractId?.let(abstractLevels::get)
+                                    .orEmpty()
+                                    .toMutableMap()
+                                number?.overrides?.forEach { (level, override) ->
+                                    val base = levels[level] ?: NumberingDefinition("list_item", 1)
+                                    levels[level] = NumberingDefinition(
+                                        override.kind ?: base.kind,
+                                        override.start ?: base.start,
+                                    )
+                                }
+                                levels.forEach { (level, definition) -> resolved[id to level] = definition }
+                            }
+                            numberId = null
+                        }
+                        "abstractNum" -> abstractId = null
+                    }
+                }
+                event = parser.next()
+            }
+        } catch (error: XmlPullParserException) {
+            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+        } catch (error: IOException) {
+            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+        }
+        return resolved
+    }
+
+    private fun requireZipEndRecord(data: ByteArray) {
+        val lastPossibleOffset = data.size - 22
+        val firstPossibleOffset = maxOf(0, lastPossibleOffset - 0xffff)
+        for (offset in lastPossibleOffset downTo firstPossibleOffset) {
+            if (readZipUInt32(data, offset) != 0x06054b50L) continue
+            val commentLength = readZipUInt16(data, offset + 20)
+            if (offset + 22 + commentLength == data.size) return
+        }
+        throw DocumentParseException(
+            "Could not read DOCX document: truncated ZIP archive (missing end record).",
+        )
+    }
+
+    private fun readZipUInt16(data: ByteArray, offset: Int): Int =
+        (data[offset].toInt() and 0xff) or ((data[offset + 1].toInt() and 0xff) shl 8)
+
+    private fun readZipUInt32(data: ByteArray, offset: Int): Long =
+        (readZipUInt16(data, offset).toLong()) or
+            (readZipUInt16(data, offset + 2).toLong() shl 16)
 
     private fun readEntry(zip: ZipInputStream, maximumBytes: Long?): ByteArray {
         val output = ByteArrayOutputStream()
@@ -734,24 +965,55 @@ ${output.joinToString("\n")}
 
     private fun renderDocx(document: List<DocumentBlock>, style: DocumentStyle): ByteArray {
         val output = ByteArrayOutputStream()
+        val orderedNumbering = orderedNumbering(document)
         ZipOutputStream(output).use { zip ->
             zipEntry(zip, "[Content_Types].xml", contentTypesXml)
             zipEntry(zip, "_rels/.rels", rootRelationshipsXml)
-            zipEntry(zip, "word/document.xml", documentXml(document, style))
+            zipEntry(zip, "word/document.xml", documentXml(document, style, orderedNumbering.first))
             zipEntry(zip, "word/styles.xml", stylesXml(style))
-            zipEntry(zip, "word/numbering.xml", numberingXml)
+            zipEntry(zip, "word/numbering.xml", numberingXml(orderedNumbering.second))
             zipEntry(zip, "word/_rels/document.xml.rels", documentRelationshipsXml)
         }
         return output.toByteArray()
     }
 
-    private fun documentXml(document: List<DocumentBlock>, style: DocumentStyle): String {
-        val paragraphs = document.joinToString("") { block ->
+    private fun orderedNumbering(document: List<DocumentBlock>): Pair<List<Int?>, List<Int>> {
+        val ids = mutableListOf<Int?>()
+        val starts = mutableListOf<Int>()
+        var nextId = 2
+        var currentId: Int? = null
+        var currentGroup: String? = null
+        var inOrderedList = false
+        for (block in document) {
+            if (block.kind == "ordered_item") {
+                if (!inOrderedList || currentGroup != block.listGroup) {
+                    currentId = nextId++
+                    starts += block.listStart ?: 1
+                    currentGroup = block.listGroup
+                }
+                inOrderedList = true
+                ids += currentId
+            } else {
+                inOrderedList = false
+                currentId = null
+                currentGroup = null
+                ids += null
+            }
+        }
+        return ids to starts
+    }
+
+    private fun documentXml(
+        document: List<DocumentBlock>,
+        style: DocumentStyle,
+        orderedNumberIds: List<Int?>,
+    ): String {
+        val paragraphs = document.mapIndexed { index, block ->
             val properties = when {
                 block.kind.startsWith("heading") ->
                     "<w:pPr><w:pStyle w:val=\"Heading${block.kind.removePrefix("heading")}\"/></w:pPr>"
                 block.kind == "list_item" || block.kind == "ordered_item" -> {
-                    val numId = if (block.kind == "ordered_item") 2 else 1
+                    val numId = if (block.kind == "ordered_item") orderedNumberIds[index] ?: 2 else 1
                     "<w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"$numId\"/>" +
                         "</w:numPr></w:pPr>"
                 }
@@ -764,7 +1026,7 @@ ${output.joinToString("\n")}
                 """<w:r>$runStyle<w:t xml:space="preserve">${xmlEscape(span.text)}</w:t></w:r>"""
             }
             "<w:p>$properties$runs</w:p>"
-        }
+        }.joinToString("")
         val background = if (style.colors.background.equals("#ffffff", ignoreCase = true)) "" else
             """<w:background w:color="${style.colors.background.removePrefix("#").uppercase(Locale.ROOT)}"/>"""
         return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -806,6 +1068,11 @@ $headings
         PDFBoxResourceLoader.init(context.applicationContext)
         try {
             PDDocument.load(ByteArrayInputStream(data)).use { pdf ->
+                if (pdf.isEncrypted) {
+                    throw DocumentParseException(
+                        "Could not read PDF document: encrypted PDFs are not supported.",
+                    )
+                }
                 val maximumPages = limits?.maxPdfPages
                 if (maximumPages != null && pdf.numberOfPages > maximumPages) {
                     throw ResourceLimitException(
@@ -879,6 +1146,7 @@ $headings
             var stream = PDPageContentStream(pdf, page)
             var y = page.mediaBox.height - 54f
             var orderedNumber = 0
+            var orderedGroup: String? = null
 
             fun drawBackground() {
                 if (!style.colors.background.equals("#ffffff", ignoreCase = true)) {
@@ -932,11 +1200,19 @@ $headings
                 val prefix = when (block.kind) {
                     "list_item" -> {
                         orderedNumber = 0
+                        orderedGroup = null
                         "- "
                     }
-                    "ordered_item" -> "${++orderedNumber}. "
+                    "ordered_item" -> {
+                        if (orderedGroup != block.listGroup) {
+                            orderedNumber = (block.listStart ?: 1) - 1
+                            orderedGroup = block.listGroup
+                        }
+                        "${++orderedNumber}. "
+                    }
                     else -> {
                         orderedNumber = 0
+                        orderedGroup = null
                         ""
                     }
                 }
@@ -1100,11 +1376,16 @@ $headings
 <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
 </Relationships>"""
 
-    private val numberingXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    private fun numberingXml(orderedListStarts: List<Int>): String {
+        val orderedNumbers = orderedListStarts.mapIndexed { index, start ->
+            """<w:num w:numId="${index + 2}"><w:abstractNumId w:val="1"/>""" +
+                """<w:lvlOverride w:ilvl="0"><w:startOverride w:val="$start"/></w:lvlOverride></w:num>"""
+        }.joinToString("")
+        return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:numbering xmlns:w="$WORD_NAMESPACE">
 <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum>
 <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
-<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
-<w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>$orderedNumbers
 </w:numbering>"""
+    }
 }

@@ -135,13 +135,19 @@ function inlineHtml(text: string): string {
 function renderHtml(document: Document, { template, colors }: ResolvedStyle): string {
   const output: string[] = [];
   let listTag: "ul" | "ol" | null = null;
+  let listGroup: string | undefined;
   for (const block of document.blocks) {
     if (block.kind === "list_item" || block.kind === "ordered_item") {
       const nextTag = block.kind === "ordered_item" ? "ol" : "ul";
-      if (listTag !== nextTag) {
+      if (listTag !== nextTag || listGroup !== block.listGroup) {
         if (listTag) output.push(`</${listTag}>`);
-        output.push(`<${nextTag}>`);
+        const start =
+          nextTag === "ol" && block.listStart !== undefined && block.listStart !== 1
+            ? ` start="${block.listStart}"`
+            : "";
+        output.push(`<${nextTag}${start}>`);
         listTag = nextTag;
+        listGroup = block.listGroup;
       }
       output.push(`<li>${inlineHtml(block.text)}</li>`);
       continue;
@@ -149,6 +155,7 @@ function renderHtml(document: Document, { template, colors }: ResolvedStyle): st
     if (listTag) {
       output.push(`</${listTag}>`);
       listTag = null;
+      listGroup = undefined;
     }
     if (block.kind.startsWith("heading")) {
       const level = Number(block.kind.slice("heading".length));
@@ -183,13 +190,15 @@ ${output.join("\n")}
 function renderMarkdown(document: Document): string {
   const output: string[] = [];
   let listKind: string | null = null;
+  let listGroup: string | undefined;
   let orderedNumber = 0;
   for (const block of document.blocks) {
     if (block.kind === "list_item" || block.kind === "ordered_item") {
-      if (listKind !== block.kind) {
+      if (listKind !== block.kind || listGroup !== block.listGroup) {
         if (listKind) output.push("");
         listKind = block.kind;
-        orderedNumber = 0;
+        listGroup = block.listGroup;
+        orderedNumber = (block.listStart ?? 1) - 1;
       }
       output.push(block.kind === "ordered_item" ? `${++orderedNumber}. ${block.text}` : `- ${block.text}`);
       continue;
@@ -197,6 +206,7 @@ function renderMarkdown(document: Document): string {
     if (listKind) {
       output.push("");
       listKind = null;
+      listGroup = undefined;
     }
     if (block.kind.startsWith("heading")) {
       const level = Number(block.kind.slice("heading".length));

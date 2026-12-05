@@ -51,12 +51,13 @@ test("HTML output escapes document content and uses the selected palette", () =>
 test("HTML input keeps visible text and drops scripts, styles, head, and comments", () => {
   const document = parseHtml(
     "<head><title>Hidden</title></head><h1>Visible</h1><script>hidden()</script>" +
-      "<style>p{}</style><!-- note --><p>Text &amp; more<br>next line</p><template><p>no</p></template>",
+      "<style>p{}</style><!-- note --><p>Text &amp; more &#x1F642;<br>next line</p>" +
+      "<template><p>no</p></template>",
   );
 
   assert.deepEqual(blocks(document), [
     ["heading1", "Visible"],
-    ["paragraph", "Text & more next line"],
+    ["paragraph", "Text & more \u{1f642} next line"],
   ]);
 });
 

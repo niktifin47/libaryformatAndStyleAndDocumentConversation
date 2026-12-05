@@ -1,4 +1,4 @@
-from api_format_fix import parse_markdown, render_document
+from api_format_fix import parse_html, parse_markdown, render_document
 
 
 def test_parse_markdown_blocks_headings_paragraphs_and_lists():
@@ -22,6 +22,19 @@ def test_ordered_lists_keep_ordered_markers():
     document = parse_markdown("1. First\n2) Second")
 
     assert render_document(document, ".md") == "1. First\n2. Second\n"
+
+
+def test_html_input_decodes_entities_and_drops_non_visible_content():
+    document = parse_html(
+        "<head><title>Hidden</title></head><h1>Visible</h1><script>hidden()</script>"
+        "<style>p{}</style><!-- note --><p>Text &amp; more &#x1F642;<br>next line</p>"
+        "<template><p>no</p></template>"
+    )
+
+    assert [(block.kind, block.text) for block in document.blocks] == [
+        ("heading1", "Visible"),
+        ("paragraph", "Text & more \U0001f642 next line"),
+    ]
 
 
 def test_html_escapes_document_content_and_uses_selected_palette():

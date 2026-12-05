@@ -79,15 +79,15 @@ function stylesXml({ template, colors }: ResolvedStyle): string {
   );
 }
 
-function numberingXml(orderedLists: number): string {
+function numberingXml(orderedListStarts: readonly number[]): string {
   const level = (format: string, text: string): string =>
     `<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${text}"/>` +
     `<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>`;
   let numbers = `<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`;
-  for (let list = 0; list < orderedLists; list++) {
+  for (let list = 0; list < orderedListStarts.length; list++) {
     numbers +=
       `<w:num w:numId="${list + 2}"><w:abstractNumId w:val="1"/>` +
-      `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`;
+      `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="${orderedListStarts[list]}"/></w:lvlOverride></w:num>`;
   }
   return (
     `${XML_HEADER}<w:numbering xmlns:w="${WORD}">` +
@@ -107,16 +107,23 @@ function listParagraph(style: string, numId: number, text: string, accent: strin
 /** Build a DOCX archive containing the document text with the selected styles. */
 export function renderDocx(document: Document, style: ResolvedStyle): Uint8Array {
   const body: string[] = [];
-  let orderedLists = 0;
+  const orderedListStarts: number[] = [];
+  let orderedNumId = 0;
+  let orderedGroup: string | undefined;
   let inOrderedList = false;
   for (const block of document.blocks) {
     if (block.kind === "ordered_item") {
-      if (!inOrderedList) orderedLists++;
+      if (!inOrderedList || orderedGroup !== block.listGroup) {
+        orderedListStarts.push(block.listStart ?? 1);
+        orderedNumId = orderedListStarts.length + 1;
+        orderedGroup = block.listGroup;
+      }
       inOrderedList = true;
-      body.push(listParagraph("ListNumber", orderedLists + 1, block.text, style.colors.accent));
+      body.push(listParagraph("ListNumber", orderedNumId, block.text, style.colors.accent));
       continue;
     }
     inOrderedList = false;
+    orderedGroup = undefined;
     if (block.kind === "list_item") {
       body.push(listParagraph("ListBullet", 1, block.text, style.colors.accent));
     } else if (block.kind.startsWith("heading")) {
@@ -160,7 +167,7 @@ export function renderDocx(document: Document, style: ResolvedStyle): Uint8Array
       ),
       "word/document.xml": strToU8(documentXml),
       "word/styles.xml": strToU8(stylesXml(style)),
-      "word/numbering.xml": strToU8(numberingXml(orderedLists)),
+      "word/numbering.xml": strToU8(numberingXml(orderedListStarts)),
       "word/_rels/document.xml.rels": strToU8(
         `${XML_HEADER}<Relationships xmlns="${PACKAGE_RELS}">` +
           `<Relationship Id="rId1" Type="${DOC_RELS}/styles" Target="styles.xml"/>` +
