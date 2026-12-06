@@ -42,7 +42,29 @@ def get_recent_merged(repository: str, since: datetime) -> list[dict]:
     ]
 
 
-def get_task_counts(repository: str) -> tuple[int, int]:
+def objective_references(issue: dict) -> set[str]:
+    references = set()
+    for line in (issue.get("body") or "").splitlines():
+        line = line.strip()
+        if not line.startswith("Objective:"):
+            continue
+        reference = line[len("Objective:"):].strip()
+        if not reference.startswith("https://github.com/"):
+            continue
+        path = reference[len("https://github.com/"):].split("/")
+        if (
+            len(path) == 4
+            and path[0]
+            and path[1]
+            and path[2] == "issues"
+            and path[3].isascii()
+            and path[3].isdigit()
+        ):
+            references.add(reference.casefold())
+    return references
+
+
+def get_task_counts(repository: str, objective: dict) -> tuple[int, int, int, int, int]:
     issues = api_pages(f"repos/{repository}/issues?state=all&per_page=100")
     tasks = [
         issue
@@ -54,23 +76,54 @@ def get_task_counts(repository: str) -> tuple[int, int]:
             and "<!-- merge-summary-issue:" in (issue.get("body") or "")
         )
     ]
-    completed = sum(issue["state"] == "closed" for issue in tasks)
-    return completed, len(tasks)
+    objective_url = (
+        objective.get("html_url")
+        or f"https://github.com/{repository}/issues/{objective['number']}"
+    ).rstrip("/").casefold()
+    completed = 0
+    not_planned = 0
+    unknown_reason = 0
+    task_total = 0
+    unassigned = 0
+    for issue in tasks:
+        references = objective_references(issue)
+        if not references:
+            unassigned += 1
+        if objective_url not in references:
+            continue
+        task_total += 1
+        if issue["state"] != "closed":
+            continue
+        reason = issue.get("state_reason")
+        if reason == "completed":
+            completed += 1
+        elif reason == "not_planned":
+            not_planned += 1
+        else:
+            unknown_reason += 1
+    return completed, not_planned, unknown_reason, task_total, unassigned
 
 
-def build_summary(repository: str, since: datetime) -> str:
+def build_summary(repository: str, since: datetime, objective: dict) -> str:
     merged = get_recent_merged(repository, since)
-    completed, task_total = get_task_counts(repository)
-    objective_count = len(get_open_objectives(repository))
+    completed, not_planned, unknown_reason, task_total, unassigned = get_task_counts(
+        repository, objective
+    )
     progress = round(completed / task_total * 100) if task_total else 0
 
     lines = [
         "## Automated progress summary",
         "",
         f"- Reporting period: {since.date().isoformat()} to {datetime.now(timezone.utc).date().isoformat()}",
-        f"- Open objectives: {objective_count}",
+        f"- Objective: #{objective['number']} {objective['title']}",
         f"- Merged pull requests: {len(merged)}",
         f"- Task completion: {completed}/{task_total} ({progress}%)",
+        f"- Tasks closed as not planned: {not_planned}",
+        (
+            "- Closed tasks with unknown closure reason "
+            f"(not counted as completed): {unknown_reason}"
+        ),
+        f"- Unassigned tasks (excluded from objective totals): {unassigned}",
         "",
         "### Merged changes",
     ]
@@ -136,8 +189,8 @@ def main() -> None:
     if not objectives:
         print("No open objective issue found; progress summary was not posted.")
         return
-    body = build_summary(repository, since)
     for objective in objectives:
+        body = build_summary(repository, since, objective)
         upsert_objective_comment(repository, objective, body)
 
 

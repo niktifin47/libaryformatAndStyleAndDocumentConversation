@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Add new idea to backlog
+      - name: Label new feature for backlog triage
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/add_new_issue_to_backlog.py

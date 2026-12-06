@@ -91,6 +91,48 @@ def test_graphql_pages_reads_all_pages_and_rejects_missing_pr(monkeypatch):
         record_script.graphql_pages("query", {}, ("repository", "connection"))
 
 
+def test_graphql_pages_uses_project_token_for_project_queries(monkeypatch):
+    response = {
+        "data": {
+            "user": {
+                "projectV2": {
+                    "items": {
+                        "nodes": [{"id": "item-id"}],
+                        "pageInfo": {"hasNextPage": False, "endCursor": None},
+                    }
+                }
+            }
+        }
+    }
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append((args, kwargs))
+        return json.dumps(response)
+
+    monkeypatch.setattr(record_script, "run", fake_run)
+    items = record_script.graphql_pages(
+        record_script.PROJECT_ITEMS_QUERY,
+        {"owner": record_script.PROJECT_OWNER, "number": 2},
+        ("user", "projectV2", "items"),
+        project=True,
+    )
+    assert items == [{"id": "item-id"}]
+    assert calls[0][1]["project"] is True
+
+
+def test_run_uses_project_token_for_project_operations(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "repository-token")
+    monkeypatch.setenv("PROJECT_TOKEN", "project-token")
+
+    def fake_subprocess_run(*args, **kwargs):
+        assert kwargs["env"]["GH_TOKEN"] == "project-token"
+        return subprocess.CompletedProcess(args, 0, stdout="result")
+
+    monkeypatch.setattr(record_script.subprocess, "run", fake_subprocess_run)
+    assert record_script.run("gh", "api", project=True) == "result"
+
+
 def test_create_record_escapes_title_assigns_and_closes(monkeypatch):
     calls = []
 
@@ -124,14 +166,32 @@ def test_find_record_only_reuses_bot_issue_and_rejects_duplicates(monkeypatch):
         record_script.find_record("owner/repo", marker)
 
 
+def test_find_project_item_reuses_existing_item_and_rejects_duplicates(monkeypatch):
+    issue_url = "https://example.test/15"
+    item = {"id": "item-id", "content": {"url": issue_url}}
+    calls = []
+
+    def fake_graphql(*args, **kwargs):
+        calls.append(kwargs)
+        return [item]
+
+    monkeypatch.setattr(record_script, "graphql_pages", fake_graphql)
+    assert record_script.find_project_item(issue_url) == item
+    assert calls[0]["project"] is True
+
+    monkeypatch.setattr(record_script, "graphql_pages", lambda *args, **kwargs: [item, item])
+    with pytest.raises(RuntimeError, match="Multiple project items"):
+        record_script.find_project_item(issue_url)
+
+
 def test_process_skips_failed_checks_and_reuses_closed_record(monkeypatch):
     monkeypatch.setenv("PROJECT_TOKEN", "test-token")
     calls = []
-    monkeypatch.setattr(record_script, "graphql_pages", lambda *args: [check("FAILURE")])
+    monkeypatch.setattr(record_script, "graphql_pages", lambda *args, **kwargs: [check("FAILURE")])
     monkeypatch.setattr(record_script, "find_record", lambda *args: pytest.fail("unexpected write"))
     record_script.process(event())
 
-    monkeypatch.setattr(record_script, "graphql_pages", lambda *args: [check()])
+    monkeypatch.setattr(record_script, "graphql_pages", lambda *args, **kwargs: [check()])
     monkeypatch.setattr(
         record_script, "find_record",
         lambda *args: {"state": "closed", "html_url": "https://example.test/15"},
@@ -147,11 +207,31 @@ def test_process_skips_failed_checks_and_reuses_closed_record(monkeypatch):
     assert len(calls) == 1
 
 
+def test_process_retry_does_not_add_existing_project_item_again(monkeypatch, capsys):
+    monkeypatch.setenv("PROJECT_TOKEN", "test-token")
+    record = {"state": "closed", "html_url": "https://example.test/15"}
+    item = {"id": "item-id", "content": {"url": record["html_url"]}}
+    calls = []
+
+    def fake_graphql(query, variables, path, **kwargs):
+        if path[-1] == "contexts":
+            return [check()]
+        return [item]
+
+    monkeypatch.setattr(record_script, "graphql_pages", fake_graphql)
+    monkeypatch.setattr(record_script, "find_record", lambda *args: record)
+    monkeypatch.setattr(record_script, "run", lambda *args, **kwargs: calls.append(args))
+    record_script.process(event())
+    record_script.process(event())
+    assert calls == []
+    assert capsys.readouterr().out.count("Existing record reused") == 2
+
+
 def test_process_creates_closed_record_with_linked_milestone(monkeypatch):
     monkeypatch.setenv("PROJECT_TOKEN", "test-token")
     milestone = {"number": 3, "title": "Milestone"}
 
-    def fake_graphql(query, variables, path):
+    def fake_graphql(query, variables, path, **kwargs):
         if path[-1] == "contexts":
             return [check()]
         return [{"repository": {"nameWithOwner": "owner/repo"}, "milestone": milestone}]
@@ -189,9 +269,64 @@ def test_process_creates_closed_record_with_linked_milestone(monkeypatch):
     assert not any("visibility" in args for args, _ in calls)
 
 
-def test_process_surfaces_project_permission_failure(monkeypatch):
+def test_status_failure_retry_reuses_project_item_without_duplicate(monkeypatch, capsys):
     monkeypatch.setenv("PROJECT_TOKEN", "test-token")
-    monkeypatch.setattr(record_script, "graphql_pages", lambda *args: [check()])
+    retry = {"started": False}
+    record = {"state": "closed", "html_url": "https://example.test/15"}
+    calls = []
+
+    def fake_graphql(query, variables, path, **kwargs):
+        if path[-1] == "contexts":
+            return [check()]
+        if path[-1] == "closingIssuesReferences":
+            return []
+        if path[-1] == "items":
+            return (
+                [{"id": "item-id", "content": {"url": record["html_url"]}}]
+                if retry["started"]
+                else []
+            )
+        raise AssertionError(path)
+
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        if args[:3] == ("gh", "project", "view"):
+            return '{"id":"project-id"}'
+        if args[:3] == ("gh", "project", "field-list"):
+            return json.dumps({"fields": [{"name": "Status", "id": "field-id",
+                                            "options": [{"name": "Completed", "id": "option-id"}]}]})
+        if "POST" in args:
+            return '{"number":15}'
+        if "PATCH" in args:
+            return '{"number":15,"state":"closed","html_url":"https://example.test/15"}'
+        if args[:3] == ("gh", "project", "item-add"):
+            return '{"id":"item-id"}'
+        if args[:3] == ("gh", "project", "item-edit"):
+            raise subprocess.CalledProcessError(1, args, stderr="status update failed")
+        return ""
+
+    monkeypatch.setattr(record_script, "graphql_pages", fake_graphql)
+    monkeypatch.setattr(
+        record_script,
+        "find_record",
+        lambda *args: record if retry["started"] else None,
+    )
+    monkeypatch.setattr(record_script, "run", fake_run)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        record_script.process(event())
+    assert error.value.stderr == "status update failed"
+
+    retry["started"] = True
+    record_script.process(event())
+    assert sum(args[:3] == ("gh", "project", "item-add") for args in calls) == 1
+    assert sum(args[:3] == ("gh", "project", "item-edit") for args in calls) == 1
+    assert "verify its project status" in capsys.readouterr().out
+
+
+def test_process_surfaces_project_permission_failure(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "repository-token")
+    monkeypatch.setenv("PROJECT_TOKEN", "project-token")
+    monkeypatch.setattr(record_script, "graphql_pages", lambda *args, **kwargs: [check()])
     monkeypatch.setattr(
         record_script, "find_record",
         lambda *args: {"state": "closed", "html_url": "https://example.test/15"},
@@ -211,15 +346,45 @@ def test_process_surfaces_project_permission_failure(monkeypatch):
     assert "Resource not accessible" in error.value.stderr
     assert commands[0][0][:4] == ("gh", "project", "item-add", "2")
     assert commands[0][1]["check"] is True
-    assert commands[0][1]["env"]["GH_TOKEN"] == "test-token"
+    assert commands[0][1]["env"]["GH_TOKEN"] == "project-token"
 
 
-def test_process_stops_for_open_existing_record_and_missing_token(monkeypatch):
+def test_process_surfaces_inaccessible_project_before_creating_record(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "repository-token")
+    monkeypatch.setenv("PROJECT_TOKEN", "project-token")
+    monkeypatch.setattr(record_script, "graphql_pages", lambda *args, **kwargs: [check()])
+    monkeypatch.setattr(record_script, "find_record", lambda *args: None)
+    commands = []
+
+    def deny_project_view(command, **kwargs):
+        commands.append((tuple(command), kwargs))
+        raise subprocess.CalledProcessError(
+            1, command, stderr="Could not resolve the requested ProjectV2"
+        )
+
+    monkeypatch.setattr(record_script.subprocess, "run", deny_project_view)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        record_script.process(event())
+    assert error.value.stderr == "Could not resolve the requested ProjectV2"
+    assert len(commands) == 1
+    assert commands[0][0][:3] == ("gh", "project", "view")
+    assert commands[0][1]["env"]["GH_TOKEN"] == "project-token"
+
+
+def test_process_stops_for_open_existing_record(monkeypatch):
     monkeypatch.setenv("PROJECT_TOKEN", "test-token")
-    monkeypatch.setattr(record_script, "graphql_pages", lambda *args: [check()])
+    monkeypatch.setattr(record_script, "graphql_pages", lambda *args, **kwargs: [check()])
     monkeypatch.setattr(record_script, "find_record", lambda *args: {"state": "open"})
     with pytest.raises(RuntimeError, match="Existing merge record is open"):
         record_script.process(event())
-    monkeypatch.delenv("PROJECT_TOKEN")
+
+
+def test_process_requires_project_token_before_github_calls(monkeypatch):
+    monkeypatch.delenv("PROJECT_TOKEN", raising=False)
+    monkeypatch.setattr(
+        record_script,
+        "graphql_pages",
+        lambda *args, **kwargs: pytest.fail("GitHub API called without PROJECT_TOKEN"),
+    )
     with pytest.raises(RuntimeError, match="PROJECT_TOKEN"):
         record_script.process(event())

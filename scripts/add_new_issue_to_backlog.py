@@ -1,4 +1,4 @@
-"""Classify a newly opened feature/idea as backlog work without changing milestones."""
+"""Label a newly opened feature for backlog triage without changing projects or milestones."""
 
 import json
 import os
@@ -52,9 +52,9 @@ def main() -> None:
         "--repo",
         repository,
         "--body",
-        "Recorded in the backlog with the `enhancement` label. "
-        "This did not change any milestone or roadmap structure; "
-        "roadmap changes require personal approval.",
+        "Classified for backlog triage with the `enhancement` label. "
+        "This issue was not added to a project, and no milestone or roadmap structure was changed. "
+        "Roadmap changes require personal approval.",
     )
 
 
