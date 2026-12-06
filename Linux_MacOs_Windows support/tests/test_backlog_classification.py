@@ -28,5 +28,44 @@ def test_new_feature_uses_existing_backlog_label(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(backlog_script, "run", lambda *args: calls.append(args))
     backlog_script.main()
-    assert ("gh", "issue", "edit", "40", "--repo", "owner/repo", "--add-label", "enhancement") in calls
-    assert not any("remove-milestone" in call for call in calls)
+    assert calls == [
+        ("gh", "issue", "edit", "40", "--repo", "owner/repo", "--add-label", "enhancement"),
+        (
+            "gh",
+            "issue",
+            "comment",
+            "40",
+            "--repo",
+            "owner/repo",
+            "--body",
+            (
+                "Classified for backlog triage with the `enhancement` label. "
+                "This issue was not added to a project, and no milestone or roadmap structure was changed. "
+                "Roadmap changes require personal approval."
+            ),
+        ),
+    ]
+
+
+def test_non_feature_and_objective_issues_are_untouched(monkeypatch, tmp_path):
+    event_path = tmp_path / "event.json"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    calls = []
+    monkeypatch.setattr(backlog_script, "run", lambda *args: calls.append(args))
+    cases = [
+        {"number": 41, "labels": [], "type": {"name": "Bug"}},
+        {"number": 42, "labels": [{"name": "objective"}], "type": {"name": "Feature"}},
+        {"number": 43, "labels": [{"name": "roadmap"}], "type": {"name": "Feature"}},
+    ]
+    for issue in cases:
+        event_path.write_text(
+            json.dumps(
+                {
+                    "repository": {"full_name": "owner/repo"},
+                    "issue": issue,
+                }
+            ),
+            encoding="utf-8",
+        )
+        backlog_script.main()
+        assert calls == []

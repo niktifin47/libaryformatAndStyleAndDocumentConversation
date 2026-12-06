@@ -47,6 +47,25 @@ query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
 }
 """
 
+PROJECT_ITEMS_QUERY = """
+query($owner: String!, $number: Int!, $cursor: String) {
+  user(login: $owner) {
+    projectV2(number: $number) {
+      items(first: 100, after: $cursor) {
+        nodes {
+          id
+          content {
+            ... on Issue { url }
+            ... on PullRequest { url }
+          }
+        }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
+"""
+
 
 def run(*command: str, data: dict | None = None, project: bool = False) -> str:
     env = os.environ.copy()
@@ -63,7 +82,12 @@ def run(*command: str, data: dict | None = None, project: bool = False) -> str:
     return result.stdout.strip()
 
 
-def graphql_pages(query: str, variables: dict, path: tuple[str, ...]) -> list[dict]:
+def graphql_pages(
+    query: str,
+    variables: dict,
+    path: tuple[str, ...],
+    project: bool = False,
+) -> list[dict]:
     cursor = None
     nodes = []
     while True:
@@ -73,14 +97,14 @@ def graphql_pages(query: str, variables: dict, path: tuple[str, ...]) -> list[di
             args.extend((flag, f"{key}={value}"))
         if cursor is not None:
             args.extend(("-f", f"cursor={cursor}"))
-        result = json.loads(run(*args))
+        result = json.loads(run(*args, project=True) if project else run(*args))
         value = result["data"]
         for key in path:
             value = value[key]
             if value is None:
                 if key == "statusCheckRollup":
                     return nodes
-                raise RuntimeError(f"GitHub returned no {key} for the merged PR")
+                raise RuntimeError(f"GitHub returned no {key} for the requested operation")
         nodes.extend(value["nodes"])
         if not value["pageInfo"]["hasNextPage"]:
             return nodes
@@ -160,6 +184,24 @@ def find_record(repository: str, marker: str) -> dict | None:
     return matches[0] if matches else None
 
 
+def find_project_item(issue_url: str) -> dict | None:
+    items = graphql_pages(
+        PROJECT_ITEMS_QUERY,
+        {"owner": PROJECT_OWNER, "number": int(PROJECT_NUMBER)},
+        ("user", "projectV2", "items"),
+        project=True,
+    )
+    matches = [
+        item
+        for item in items
+        if isinstance(item.get("content"), dict)
+        and item["content"].get("url") == issue_url
+    ]
+    if len(matches) > 1:
+        raise RuntimeError("Multiple project items reference the same merge record; inspect the project")
+    return matches[0] if matches else None
+
+
 def create_record(repository: str, pr: dict, milestone: dict | None) -> dict:
     number = pr["number"]
     title = " ".join(pr["title"].split())[:180]
@@ -229,6 +271,7 @@ def process(event: dict) -> None:
         print("::warning::No merge record created: checks were missing, pending or not green at merge.")
         return
     record = find_record(repository, marker_for(repository, number))
+    record_reused = record is not None
     project_config = None
     if record is None:
         project_config = completed_project_config()
@@ -241,19 +284,21 @@ def process(event: dict) -> None:
         record = create_record(repository, pr, milestone)
     if record["state"] != "closed":
         raise RuntimeError("Existing merge record is open; inspect it before closing or retrying")
-    item = json.loads(run(
-        "gh", "project", "item-add", PROJECT_NUMBER, "--owner", PROJECT_OWNER,
-        "--url", record["html_url"], "--format", "json", project=True,
-    ))
+    item = find_project_item(record["html_url"])
+    if item is None:
+        item = json.loads(run(
+            "gh", "project", "item-add", PROJECT_NUMBER, "--owner", PROJECT_OWNER,
+            "--url", record["html_url"], "--format", "json", project=True,
+        ))
     if project_config is not None:
         project_id, field_id, option_id = project_config
         run(
             "gh", "project", "item-edit", "--project-id", project_id, "--id", item["id"],
             "--field-id", field_id, "--single-select-option-id", option_id, project=True,
         )
-    else:
+    elif record_reused:
         print("::warning::Existing record reused; verify its project status after any failed run.")
-    print(f"Closed merge record added to the project: {record['html_url']}")
+    print(f"Closed merge record project item is present: {record['html_url']}")
 
 
 def main() -> None:
