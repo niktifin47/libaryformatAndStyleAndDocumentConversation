@@ -42,7 +42,7 @@ def get_recent_merged(repository: str, since: datetime) -> list[dict]:
     ]
 
 
-def get_task_counts(repository: str) -> tuple[int, int]:
+def get_task_counts(repository: str) -> tuple[int, int, int, int]:
     issues = api_pages(f"repos/{repository}/issues?state=all&per_page=100")
     tasks = [
         issue
@@ -54,13 +54,25 @@ def get_task_counts(repository: str) -> tuple[int, int]:
             and "<!-- merge-summary-issue:" in (issue.get("body") or "")
         )
     ]
-    completed = sum(issue["state"] == "closed" for issue in tasks)
-    return completed, len(tasks)
+    completed = 0
+    not_planned = 0
+    unknown_reason = 0
+    for issue in tasks:
+        if issue["state"] != "closed":
+            continue
+        reason = issue.get("state_reason")
+        if reason == "completed":
+            completed += 1
+        elif reason == "not_planned":
+            not_planned += 1
+        else:
+            unknown_reason += 1
+    return completed, not_planned, unknown_reason, len(tasks)
 
 
 def build_summary(repository: str, since: datetime) -> str:
     merged = get_recent_merged(repository, since)
-    completed, task_total = get_task_counts(repository)
+    completed, not_planned, unknown_reason, task_total = get_task_counts(repository)
     objective_count = len(get_open_objectives(repository))
     progress = round(completed / task_total * 100) if task_total else 0
 
@@ -71,6 +83,11 @@ def build_summary(repository: str, since: datetime) -> str:
         f"- Open objectives: {objective_count}",
         f"- Merged pull requests: {len(merged)}",
         f"- Task completion: {completed}/{task_total} ({progress}%)",
+        f"- Tasks closed as not planned: {not_planned}",
+        (
+            "- Closed tasks with unknown closure reason "
+            f"(not counted as completed): {unknown_reason}"
+        ),
         "",
         "### Merged changes",
     ]

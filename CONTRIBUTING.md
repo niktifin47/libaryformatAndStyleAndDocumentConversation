@@ -108,6 +108,14 @@ OS/version matrix and uploads coverage and test diagnostics on failure.
 
 Tagged releases attach Python distributions, a Windows CLI ZIP, and generated Winget manifests. Winget publication requires submitting the generated manifests to Microsoft's `winget-pkgs` repository.
 
+## Automated project progress
+
+The weekly summary counts only issues with GitHub `state_reason=completed` as
+complete. Issues closed as `not_planned`, or with missing or unrecognized
+closure reasons, are reported separately but remain in the task denominator
+and are not counted as complete. Objective issues and bot-created merge-record
+issues are excluded.
+
 ## Merged pull request tracking
 
 The former `Record merged pull requests` workflow is disabled. `Record green
