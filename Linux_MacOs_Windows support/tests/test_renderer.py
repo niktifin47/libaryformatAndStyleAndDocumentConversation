@@ -228,7 +228,8 @@ def test_hidden_unicode_is_reported_and_only_removed_when_requested(tmp_path: Pa
         format_file(source, destination)
     assert "\u2066" in destination.read_text(encoding="utf-8")
 
-    format_file(source, destination, remove_hidden_characters=True)
+    with pytest.warns(UserWarning, match="Text is preserved"):
+        format_file(source, destination, remove_hidden_characters=True)
     assert destination.read_text(encoding="utf-8") == "Visible hidden 👩\u200d💻\n"
 
 
@@ -674,8 +675,9 @@ def test_docx_and_pdf_outputs_are_created(tmp_path: Path):
     format_file(pdf_path, pdf_html)
     assert "Summary" in docx_html.read_text(encoding="utf-8")
     assert "First item" in docx_html.read_text(encoding="utf-8")
-    assert "Summary" in pdf_html.read_text(encoding="utf-8")
-    assert "First item" in pdf_html.read_text(encoding="utf-8")
+    pdf_text = pdf_html.read_text(encoding="utf-8")
+    assert "Summary" in pdf_text
+    assert "\u2022 First item" in pdf_text
 
 
 def test_in_memory_api_round_trips_docx_and_pdf_bytes():
@@ -697,7 +699,7 @@ def test_in_memory_api_round_trips_docx_and_pdf_bytes():
     pdf_markdown = format_content(pdf_data, ".pdf", "md")
     assert isinstance(pdf_markdown, str)
     assert "Summary" in pdf_markdown
-    assert "First item" in pdf_markdown
+    assert "\u2022 First item" in pdf_markdown
 
 
 def test_core_formats_work_without_optional_dependencies():

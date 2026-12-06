@@ -43,7 +43,10 @@ jobs:
       - name: Install quality tools
         run: |
           mkdir -p reports
-          python -m pip install -e "./Linux_MacOs_Windows support[dev]" 2>&1 | tee reports/install.log
+          {
+            python -m pip install --upgrade pip &&
+            python -m pip install -e "./Linux_MacOs_Windows support[dev]"
+          } 2>&1 | tee reports/install.log
       - name: Record environment
         if: ${{ always() }}
         run: |
@@ -77,7 +80,9 @@ jobs:
           cache: pip
           cache-dependency-path: Linux_MacOs_Windows support/pyproject.toml
       - name: Install dependencies
-        run: python -m pip install -e "./Linux_MacOs_Windows support[all,dev]"
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e "./Linux_MacOs_Windows support[all,dev]"
       - name: Measure and verify Python coverage
         run: |
           mkdir -p reports/python-coverage
@@ -231,6 +236,7 @@ jobs:
               PYTHON="${PYTHON:-python3}"
               "$PYTHON" -VV >> reports/environment.txt 2>&1
               "$PYTHON" -m venv /tmp/api-format-fix-venv
+              /tmp/api-format-fix-venv/bin/python -m pip install --upgrade pip
               /tmp/api-format-fix-venv/bin/python -m pip install -e "./Linux_MacOs_Windows support[all,dev]"
               /tmp/api-format-fix-venv/bin/python -m pip list --format=freeze >> reports/environment.txt
               cd "Linux_MacOs_Windows support"

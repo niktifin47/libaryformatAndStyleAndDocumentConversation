@@ -76,7 +76,8 @@ def test_cli_prompts_before_removing_hidden_characters(
     monkeypatch.setattr(sys, "stdin", type("Terminal", (), {"isatty": lambda self: True})())
     monkeypatch.setattr("builtins.input", lambda prompt: "yes")
 
-    cli.main()
+    with pytest.warns(UserWarning, match=r"2 suspicious invisible/control character"):
+        cli.main()
 
     assert destination.read_text(encoding="utf-8") == "Visiblehidden\n"
 

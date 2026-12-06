@@ -1,7 +1,7 @@
 # Contributing
 
 1. Use Python 3.10 or later. The Android module requires JDK 17 and Android SDK 35, and the TypeScript package requires Node.js 22.18 or later.
-2. In `Linux_MacOs_Windows support`, install Python development dependencies with `python -m pip install -e ".[all,dev]"`.
+2. In an activated virtual environment, run `python -m pip install --upgrade pip`. Then, in `Linux_MacOs_Windows support`, install development dependencies with `python -m pip install -e ".[all,dev]"`.
 3. Add focused tests for behavior changes and update the README for user-facing options.
 4. In `Linux_MacOs_Windows support`, run `python -m ruff check .`, `python -m pytest`, and `python -m build`.
 5. In `mobile development support`, run `.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Windows or `bash ./gradlew :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Linux/macOS.
@@ -112,10 +112,13 @@ Tagged releases attach Python distributions, a Windows CLI ZIP, and generated Wi
 
 The former `Record merged pull requests` workflow is disabled. `Record green
 merged pull requests` instead creates one short, closed issue per merged PR and
-adds it to the private LFASADC project. It requires the existing `PROJECT`
-Actions secret to have access to that project; the repository token creates the
-issue. New project items are marked Completed. It does not modify the planning
-skill or create another PR.
+adds it to private LFASADC Project 2. The existing `PROJECT` Actions secret must
+be able to read and update that project; it is used only for project operations.
+The repository token creates and closes the issue using the workflow's
+declared repository permissions. New project items are marked Completed. Keep
+the legacy workflow disabled and Project 2 private; changing workflow
+enablement, project visibility, or secret permissions requires separate
+approval. The workflow does not modify the planning skill or create another PR.
 
 All check runs and commit statuses on the PR head must have completed by the
 merge with a successful result; skipped and neutral checks are allowed, but at

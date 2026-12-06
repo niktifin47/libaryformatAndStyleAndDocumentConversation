@@ -773,7 +773,8 @@ def _render_pdf(
             else:
                 ordered_number = 0
                 ordered_group = None
-                marker = "&bull;"
+                # ReportLab's WinAnsi bullet can extract as U+007F; Symbol round-trips as U+2022.
+                marker = '<font name="Symbol">&bull;</font>'
             story.append(Paragraph(f"{marker} {pdf_markup(block.text)}", body_style))
             story.append(Spacer(1, 3))
         else:

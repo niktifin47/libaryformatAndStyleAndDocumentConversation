@@ -12,9 +12,10 @@ Python 3.10 or later is required. Install all document-format support with:
 python -m pip install "./Linux_MacOs_Windows support[all]"
 ```
 
-For development:
+For development, activate a virtual environment, then upgrade pip before installing:
 
 ```shell
+python -m pip install --upgrade pip
 python -m pip install -e "./Linux_MacOs_Windows support[all,dev]"
 ```
 
@@ -108,7 +109,7 @@ RTF and ODT readers preserve extracted text only. RTF honors supported ANSI code
 
 DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, images, tables, embedded content, or advanced formatting. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops.
 
-PDF input rejects encrypted PDFs with a contextual error. A scanned PDF without a text layer produces empty text; OCR is not included.
+PDF input rejects encrypted PDFs with a contextual error. A scanned PDF without a text layer produces empty text; OCR is not included. Python-generated PDF list bullets extract as visible bullet characters, not control characters.
 
 Python uses `python-docx` for DOCX, `pypdf` for PDF input, ReportLab for PDF output, `striprtf` for RTF, and `odfpy` for ODT. Optional imports remain lazy, and a missing dependency names the extra to install.
 

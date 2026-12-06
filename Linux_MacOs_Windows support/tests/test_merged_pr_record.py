@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -178,9 +179,39 @@ def test_process_creates_closed_record_with_linked_milestone(monkeypatch):
     record_script.process(event())
     assert calls[2][1]["data"]["milestone"] == 3
     assert calls[3][1]["data"]["state"] == "closed"
-    assert calls[4][0][:3] == ("gh", "project", "item-add")
-    assert calls[5][0][:3] == ("gh", "project", "item-edit")
-    assert "option-id" in calls[5][0]
+    project_calls = [args for args, _ in calls if args[:2] == ("gh", "project")]
+    assert project_calls[0][2:4] == ("view", "2")
+    assert project_calls[1][2:4] == ("field-list", "2")
+    assert project_calls[2][2:4] == ("item-add", "2")
+    assert project_calls[3][2:5] == ("item-edit", "--project-id", "project-id")
+    assert "--id" in project_calls[3]
+    assert not any(args[:3] == ("gh", "project", "edit") for args, _ in calls)
+    assert not any("visibility" in args for args, _ in calls)
+
+
+def test_process_surfaces_project_permission_failure(monkeypatch):
+    monkeypatch.setenv("PROJECT_TOKEN", "test-token")
+    monkeypatch.setattr(record_script, "graphql_pages", lambda *args: [check()])
+    monkeypatch.setattr(
+        record_script, "find_record",
+        lambda *args: {"state": "closed", "html_url": "https://example.test/15"},
+    )
+    commands = []
+
+    def deny_project_access(command, **kwargs):
+        commands.append((tuple(command), kwargs))
+        raise subprocess.CalledProcessError(
+            1, command, stderr="Resource not accessible by integration"
+        )
+
+    monkeypatch.setattr(record_script.subprocess, "run", deny_project_access)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        record_script.process(event())
+
+    assert "Resource not accessible" in error.value.stderr
+    assert commands[0][0][:4] == ("gh", "project", "item-add", "2")
+    assert commands[0][1]["check"] is True
+    assert commands[0][1]["env"]["GH_TOKEN"] == "test-token"
 
 
 def test_process_stops_for_open_existing_record_and_missing_token(monkeypatch):

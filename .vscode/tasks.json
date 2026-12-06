@@ -12,6 +12,17 @@
             "problemMatcher": []
         },
         {
+            "label": "Upgrade pip",
+            "type": "process",
+            "command": ".venv/bin/python",
+            "windows": {
+                "command": ".venv\\Scripts\\python.exe"
+            },
+            "args": ["-m", "pip", "install", "--upgrade", "pip"],
+            "dependsOn": ["Create Python environment"],
+            "problemMatcher": []
+        },
+        {
             "label": "Install development dependencies",
             "type": "process",
             "command": ".venv/bin/python",
@@ -19,7 +30,7 @@
                 "command": ".venv\\Scripts\\python.exe"
             },
             "args": ["-m", "pip", "install", "-e", "./Linux_MacOs_Windows support[all,dev]"],
-            "dependsOn": ["Create Python environment"],
+            "dependsOn": ["Upgrade pip"],
             "inAgents": true,
             "runOptions": {
                 "runOn": "worktreeCreated"
