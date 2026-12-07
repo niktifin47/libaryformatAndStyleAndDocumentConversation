@@ -12,7 +12,7 @@ runs:
   steps:
     - name: Set up Python
       id: setup
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
       with:
         python-version: ${{ inputs.python-version }}
         cache: pip
@@ -54,7 +54,7 @@ runs:
         python -m pytest --junitxml="../$REPORT_DIR/pytest.xml" 2>&1 | tee "../$REPORT_DIR/pytest.log"
     - name: Upload test diagnostics
       if: ${{ always() }}
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: ${{ inputs.artifact-name }}
         path: reports/${{ inputs.python-version }}/
