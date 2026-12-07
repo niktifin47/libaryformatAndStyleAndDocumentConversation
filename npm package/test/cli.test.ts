@@ -228,6 +228,12 @@ test("CLI enforces explicit limits without writing output", async () => {
     const bomb = await runCli(["--max-decompressed-bytes", "1000", archive, destination]);
     assert.equal(bomb.code, 2);
     assert.match(bomb.stderr, /maxDecompressedBytes/);
+
+    const totalBomb = await runCli(
+      ["--max-total-decompressed-bytes", "1", archive, destination],
+    );
+    assert.equal(totalBomb.code, 2);
+    assert.match(totalBomb.stderr, /maxTotalDecompressedBytes/);
   });
 });
 

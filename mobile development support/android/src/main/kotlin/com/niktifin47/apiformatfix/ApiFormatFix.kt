@@ -32,6 +32,7 @@ data class ResourceLimits(
     val maxPdfPages: Int? = null,
     val maxTextChars: Int? = null,
     val maxDecompressedBytes: Long? = null,
+    val maxTotalDecompressedBytes: Long? = null,
 ) {
     init {
         require(maxInputBytes == null || maxInputBytes > 0) {
@@ -45,6 +46,9 @@ data class ResourceLimits(
         }
         require(maxDecompressedBytes == null || maxDecompressedBytes > 0) {
             "maxDecompressedBytes must be a positive integer or null."
+        }
+        require(maxTotalDecompressedBytes == null || maxTotalDecompressedBytes > 0) {
+            "maxTotalDecompressedBytes must be a positive integer or null."
         }
     }
 }
@@ -665,13 +669,34 @@ ${output.joinToString("\n")}
         requireZipEndRecord(data)
         var documentXml: ByteArray? = null
         var numberingXml: ByteArray? = null
+        var totalDecompressedBytes = 0L
+        val totalLimit = limits?.maxTotalDecompressedBytes
         try {
             ZipInputStream(ByteArrayInputStream(data)).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
-                    when (entry.name) {
-                        "word/document.xml" -> documentXml = readEntry(zip, limits?.maxDecompressedBytes)
-                        "word/numbering.xml" -> numberingXml = readEntry(zip, limits?.maxDecompressedBytes)
+                    val retain =
+                        entry.name == "word/document.xml" || entry.name == "word/numbering.xml"
+                    if (totalLimit != null) {
+                        val (contents, entrySize) = readEntry(
+                            zip,
+                            if (retain) limits?.maxDecompressedBytes else null,
+                            totalLimit,
+                            totalDecompressedBytes,
+                            retain,
+                        )
+                        totalDecompressedBytes += entrySize
+                        when (entry.name) {
+                            "word/document.xml" -> documentXml = contents
+                            "word/numbering.xml" -> numberingXml = contents
+                        }
+                    } else {
+                        when (entry.name) {
+                            "word/document.xml" ->
+                                documentXml = readEntry(zip, limits?.maxDecompressedBytes).first
+                            "word/numbering.xml" ->
+                                numberingXml = readEntry(zip, limits?.maxDecompressedBytes).first
+                        }
                     }
                 }
             }
@@ -945,22 +970,37 @@ ${output.joinToString("\n")}
         (readZipUInt16(data, offset).toLong()) or
             (readZipUInt16(data, offset + 2).toLong() shl 16)
 
-    private fun readEntry(zip: ZipInputStream, maximumBytes: Long?): ByteArray {
-        val output = ByteArrayOutputStream()
+    private fun readEntry(
+        zip: ZipInputStream,
+        maximumBytes: Long?,
+        maximumTotalBytes: Long? = null,
+        totalBeforeEntry: Long = 0,
+        retain: Boolean = true,
+    ): Pair<ByteArray, Long> {
+        val output = if (retain) ByteArrayOutputStream() else null
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         var total = 0L
         while (true) {
             val count = zip.read(buffer)
             if (count < 0) break
-            total += count
-            if (maximumBytes != null && total > maximumBytes) {
+            val nextTotal = total + count
+            if (maximumBytes != null && nextTotal > maximumBytes) {
                 throw ResourceLimitException(
                     "DOCX input exceeds configured maxDecompressedBytes ($maximumBytes).",
                 )
             }
-            output.write(buffer, 0, count)
+            if (
+                maximumTotalBytes != null &&
+                nextTotal > maximumTotalBytes - totalBeforeEntry
+            ) {
+                throw ResourceLimitException(
+                    "DOCX input exceeds configured maxTotalDecompressedBytes ($maximumTotalBytes).",
+                )
+            }
+            total = nextTotal
+            output?.write(buffer, 0, count)
         }
-        return output.toByteArray()
+        return (output?.toByteArray() ?: ByteArray(0)) to total
     }
 
     private fun renderDocx(document: List<DocumentBlock>, style: DocumentStyle): ByteArray {

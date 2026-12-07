@@ -27,9 +27,17 @@ class ResourceLimits:
     max_input_bytes: int | None = None
     max_pdf_pages: int | None = None
     max_text_chars: int | None = None
+    max_decompressed_bytes: int | None = None
+    max_total_decompressed_bytes: int | None = None
 
     def __post_init__(self) -> None:
-        for name in ("max_input_bytes", "max_pdf_pages", "max_text_chars"):
+        for name in (
+            "max_input_bytes",
+            "max_pdf_pages",
+            "max_text_chars",
+            "max_decompressed_bytes",
+            "max_total_decompressed_bytes",
+        ):
             value = getattr(self, name)
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value <= 0

@@ -172,6 +172,39 @@ def test_cli_enforces_explicit_input_limit_concisely(
     assert not destination.exists()
 
 
+def test_cli_accepts_decompressed_xml_limit(monkeypatch: pytest.MonkeyPatch, capsys):
+    from api_format_fix import ResourceLimitError
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "api-format-fix",
+            "--max-decompressed-bytes",
+            "128",
+            "--max-total-decompressed-bytes",
+            "1024",
+            "input.docx",
+            "output.md",
+        ],
+    )
+    monkeypatch.setattr(cli, "inspect_file", lambda path, **kwargs: ())
+
+    def fail_formatting(*args, **kwargs):
+        assert kwargs["resource_limits"].max_decompressed_bytes == 128
+        assert kwargs["resource_limits"].max_total_decompressed_bytes == 1024
+        raise ResourceLimitError("max_decompressed_bytes")
+
+    monkeypatch.setattr(cli, "format_file", fail_formatting)
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    output = capsys.readouterr().err
+    assert error.value.code == 2
+    assert "max_decompressed_bytes" in output
+
+
 def test_cli_debug_prints_traceback(monkeypatch: pytest.MonkeyPatch, capsys):
     monkeypatch.setattr(
         sys,

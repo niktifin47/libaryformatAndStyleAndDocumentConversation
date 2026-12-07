@@ -195,6 +195,10 @@ test("invalid resource limit values are rejected", async () => {
       formatContent("x", ".md", ".md", { resourceLimits: { maxTextChars: limit } }),
       InvalidOptionError,
     );
+    await assert.rejects(
+      formatContent("x", ".md", ".md", { resourceLimits: { maxTotalDecompressedBytes: limit } }),
+      InvalidOptionError,
+    );
   }
 });
 

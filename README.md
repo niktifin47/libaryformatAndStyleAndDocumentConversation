@@ -52,18 +52,20 @@ format_file(
 
 The `.cv` extension is treated as Markdown text, so headings and lists can be used in a CV source file.
 `format_file` uses the paths supplied by the caller, including absolute paths outside the current working directory. Applications that accept paths from untrusted users should validate and constrain them to an allowed directory before calling the library.
-For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, and `--max-text-chars` options can reject oversized input or extraction. Limits are not a parser sandbox and do not guarantee bounded intermediate memory for every third-party parser; impose process-level CPU/memory limits for hostile files.
+For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, and `--max-total-decompressed-bytes` options can reject oversized input or extraction. `max_decompressed_bytes` caps each DOCX/ODT XML package part, while `max_total_decompressed_bytes` caps the sum of all ZIP entries. Limits are not a parser sandbox and do not guarantee bounded intermediate memory for every third-party parser; impose process-level CPU/memory limits for hostile files.
 
 ```python
 from api_format_fix import ResourceLimits, format_file
 
 format_file(
-    "input.pdf",
+    "input.docx",
     "output.html",
     resource_limits=ResourceLimits(
         max_input_bytes=20_000_000,
         max_pdf_pages=200,
         max_text_chars=2_000_000,
+        max_decompressed_bytes=5_000_000,
+        max_total_decompressed_bytes=40_000_000,
     ),
 )
 ```
@@ -73,7 +75,7 @@ Use the command-line interface:
 ```shell
 api-format-fix resume.md resume.docx --preset friendly
 api-format-fix resume.pdf resume.html --color-scheme teal
-api-format-fix resume.pdf resume.html --max-input-bytes 20000000 --max-pdf-pages 100 --max-text-chars 2000000
+api-format-fix resume.docx resume.html --max-input-bytes 20000000 --max-decompressed-bytes 5000000 --max-total-decompressed-bytes 40000000
 api-format-fix resume.pdf resume.html --debug
 api-format-fix --version
 api-format-fix --diagnostics
@@ -163,6 +165,7 @@ val limits = ResourceLimits(
     maxPdfPages = 200,
     maxTextChars = 2_000_000,
     maxDecompressedBytes = 40_000_000,
+    maxTotalDecompressedBytes = 80_000_000,
 )
 val findings = ApiFormatFix.inspectContent(context, documentBytes, ".docx", limits)
 val markdown = ApiFormatFix.formatContent(
@@ -175,7 +178,7 @@ val markdown = ApiFormatFix.formatContent(
 )
 ```
 
-All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml` and `word/numbering.xml` entries; it does not cap total ZIP expansion. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
+All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml` and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
 
 ## npm and Node.js
 

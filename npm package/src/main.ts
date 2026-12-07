@@ -69,6 +69,7 @@ Options:
   --max-pdf-pages <n>             Reject PDFs containing more than this many pages
   --max-text-chars <n>            Reject documents extracting more than this many text characters
   --max-decompressed-bytes <n>    Reject DOCX/ODT XML parts larger than this many bytes once decompressed
+  --max-total-decompressed-bytes <n>  Reject DOCX/ODT archives exceeding this many decompressed bytes in total
   --remove-hidden-characters      Remove suspicious invisible/control characters found in extracted text
   --list-presets                  List built-in presets, color schemes, and font families
   --debug                         Show a stack trace if formatting fails
@@ -193,6 +194,10 @@ export async function main(argv: readonly string[], io: CliIo = processIo()): Pr
       maxPdfPages: positiveInteger("max-pdf-pages", values["max-pdf-pages"]),
       maxTextChars: positiveInteger("max-text-chars", values["max-text-chars"]),
       maxDecompressedBytes: positiveInteger("max-decompressed-bytes", values["max-decompressed-bytes"]),
+      maxTotalDecompressedBytes: positiveInteger(
+        "max-total-decompressed-bytes",
+        values["max-total-decompressed-bytes"],
+      ),
     };
   } catch (error) {
     if (error instanceof UsageError) return fail(error.message);
@@ -249,6 +254,7 @@ function parseArguments(argv: readonly string[]) {
       "max-pdf-pages": { type: "string" },
       "max-text-chars": { type: "string" },
       "max-decompressed-bytes": { type: "string" },
+      "max-total-decompressed-bytes": { type: "string" },
       "remove-hidden-characters": { type: "boolean" },
       "list-presets": { type: "boolean" },
       debug: { type: "boolean" },
