@@ -14,6 +14,7 @@ __pycache__/
 .Python
 build/
 .gradle/
+.kotlin/
 local.properties
 android/build/
 develop-eggs/
@@ -43,7 +44,8 @@ MANIFEST
 pip-log.txt
 pip-delete-this-directory.txt
 
-# Unit test / coverage reports
+# Test and coverage artifacts
+/.playwright-mcp/
 reports/
 htmlcov/
 .tox/

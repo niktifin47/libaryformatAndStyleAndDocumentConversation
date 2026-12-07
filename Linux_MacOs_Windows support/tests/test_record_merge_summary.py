@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -64,38 +65,51 @@ def test_rejects_unmerged_pull_request():
 
 def test_linked_task_status_closes_only_safe_linked_tasks(monkeypatch):
     calls = []
+    closed = set()
 
     def fake_run(*args):
         calls.append(args)
         if args[:3] == ("gh", "pr", "view"):
             return (
-                '{"closingIssuesReferences":[{"number":31,"state":"OPEN","labels":[]},'
+                '{"closingIssuesReferences":[{"number":31,"state":"'
+                + ("CLOSED" if 31 in closed else "OPEN")
+                + '","labels":[]},'
                 '{"number":32,"state":"OPEN","labels":[{"name":"objective"}]},'
                 '{"number":33,"state":"OPEN","labels":[{"name":"roadmap"}]}]}'
             )
+        if args[:3] == ("gh", "issue", "close"):
+            closed.add(int(args[3]))
         return ""
 
     monkeypatch.setattr(summary_script, "run", fake_run)
     updated = summary_script.update_linked_task_status("owner/repo", 12)
     assert updated == [31]
-    assert any(call[:4] == ("gh", "issue", "close", "31") for call in calls)
+    assert summary_script.update_linked_task_status("owner/repo", 12) == []
+    assert sum(call[:4] == ("gh", "issue", "close", "31") for call in calls) == 1
 
 
 def test_comment_retry_does_not_duplicate_bot_comment(monkeypatch):
     marker, _, body = summary_script.summary(event())
     calls = []
+    comments = [{"body": marker, "user": {"login": "human"}}]
 
     def fake_run(*args):
         calls.append(args)
-        return (
-            '[[{"body":"'
-            + marker
-            + '","user":{"login":"github-actions[bot]"}}]]'
-        )
+        if args[:3] == ("gh", "api", "--method"):
+            comments.append(
+                {
+                    "body": args[-1].removeprefix("body="),
+                    "user": {"login": "github-actions[bot]"},
+                }
+            )
+            return ""
+        return json.dumps([comments])
 
     monkeypatch.setattr(summary_script, "run", fake_run)
     summary_script.record_comment("owner/repo", 12, marker, body)
-    assert len(calls) == 1
+    summary_script.record_comment("owner/repo", 12, marker, body)
+    assert sum(call[:4] == ("gh", "api", "--method", "POST") for call in calls) == 1
+    assert sum(comment["user"]["login"] == "github-actions[bot]" for comment in comments) == 1
 
 
 def test_existing_open_update_pr_is_not_created_again(monkeypatch, tmp_path):
@@ -116,6 +130,25 @@ def test_existing_open_update_pr_is_not_created_again(monkeypatch, tmp_path):
     summary_script.propose_update(event(), marker, entry)
     assert len(calls) == 1
     assert skill.read_text(encoding="utf-8") == "## Recent merged work\n"
+
+
+def test_existing_closed_update_pr_requires_manual_recovery(monkeypatch, tmp_path):
+    skill = tmp_path / "SKILL.md"
+    original = "## Recent merged work\n"
+    skill.write_text(original, encoding="utf-8")
+    marker, entry, _ = summary_script.summary(event())
+
+    def fake_run(*args):
+        return (
+            '[[{"user":{"login":"github-actions[bot]"},'
+            '"state":"closed","html_url":"https://example.com/pr"}]]'
+        )
+
+    monkeypatch.setattr(summary_script, "SKILL_PATH", skill)
+    monkeypatch.setattr(summary_script, "run", fake_run)
+    with pytest.raises(RuntimeError, match="closed but the entry is absent"):
+        summary_script.propose_update(event(), marker, entry)
+    assert skill.read_text(encoding="utf-8") == original
 
 
 def test_existing_unattached_branch_stops_without_overwriting(monkeypatch, tmp_path):
