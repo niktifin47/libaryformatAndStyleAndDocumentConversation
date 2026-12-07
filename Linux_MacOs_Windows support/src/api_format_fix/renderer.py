@@ -59,6 +59,8 @@ SUPPORTED_OUTPUT_FORMATS = frozenset(
 _SUPPORTED_INPUTS = SUPPORTED_INPUT_FORMATS
 _SUPPORTED_OUTPUTS = SUPPORTED_OUTPUT_FORMATS
 _MAX_ODT_SPACES_PER_ELEMENT = 1000
+_MAX_ZIP_ENTRIES = 10_000
+_MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024
 
 
 def get_format_capabilities() -> Mapping[str, FormatCapability]:
@@ -134,6 +136,135 @@ def _check_text_size(size: int, suffix: str, limits: ResourceLimits | None) -> N
             f"{suffix.upper()} input extracts more than the configured "
             f"max_text_chars ({limits.max_text_chars})."
         )
+
+
+def _check_zip_directory_limits(source: Path | BinaryIO, suffix: str) -> None:
+    if isinstance(source, Path):
+        with source.open("rb") as stream:
+            _check_zip_directory_stream(stream, suffix)
+    else:
+        _check_zip_directory_stream(source, suffix)
+
+
+def _check_zip_directory_stream(stream: BinaryIO, suffix: str) -> None:
+    format_name = suffix.removeprefix(".").upper()
+    position = stream.tell()
+    try:
+        stream.seek(0, 2)
+        file_size = stream.tell()
+        tail_size = min(file_size, 22 + 0xFFFF)
+        stream.seek(file_size - tail_size)
+        tail = stream.read(tail_size)
+        # Match ZipFile's fast path for a footer without a comment.
+        end_relative = (
+            len(tail) - 22
+            if len(tail) >= 22 and tail[-22:-18] == b"PK\x05\x06" and tail[-2:] == b"\0\0"
+            else tail.rfind(b"PK\x05\x06")
+        )
+        if end_relative < 0 or end_relative + 22 > len(tail):
+            raise DocumentParseError(f"Could not read {format_name} document: missing ZIP end record.")
+
+        end_offset = file_size - tail_size + end_relative
+        end_record = tail[end_relative : end_relative + 22]
+        entries = int.from_bytes(end_record[10:12], "little")
+        directory_size = int.from_bytes(end_record[12:16], "little")
+        directory_end = end_offset
+
+        if end_offset >= 20:
+            stream.seek(end_offset - 20)
+            locator = stream.read(20)
+        else:
+            locator = b""
+        if locator[:4] == b"PK\x06\x07":
+            locator_offset = end_offset - 20
+            zip64_offset = int.from_bytes(locator[8:16], "little")
+            candidates = {zip64_offset, locator_offset - 56}
+            zip64_position = None
+            for candidate in candidates:
+                if candidate < 0 or candidate + 56 > locator_offset:
+                    continue
+                stream.seek(candidate)
+                header = stream.read(56)
+                if header[:4] != b"PK\x06\x06":
+                    continue
+                record_size = int.from_bytes(header[4:12], "little")
+                if record_size >= 44 and candidate + 12 + record_size == locator_offset:
+                    if zip64_position is not None:
+                        raise DocumentParseError(
+                            f"Could not read {format_name} document: ambiguous ZIP64 end record."
+                        )
+                    zip64_position = candidate
+                    entries = int.from_bytes(header[32:40], "little")
+                    directory_size = int.from_bytes(header[40:48], "little")
+            if zip64_position is None:
+                raise DocumentParseError(
+                    f"Could not read {format_name} document: malformed ZIP64 end record."
+                )
+            directory_end = zip64_position
+
+        if entries > _MAX_ZIP_ENTRIES:
+            raise ResourceLimitError(
+                f"{format_name} ZIP exceeds maximum entry count ({_MAX_ZIP_ENTRIES})."
+            )
+        if directory_size > _MAX_ZIP_CENTRAL_DIRECTORY_BYTES:
+            raise ResourceLimitError(
+                f"{format_name} ZIP central directory exceeds maximum size "
+                f"({_MAX_ZIP_CENTRAL_DIRECTORY_BYTES} bytes)."
+            )
+        directory_start = directory_end - directory_size
+        if directory_start < 0:
+            raise DocumentParseError(
+                f"Could not read {format_name} document: malformed ZIP central directory."
+            )
+        stream.seek(directory_start)
+        directory = stream.read(directory_size)
+        if len(directory) != directory_size:
+            raise DocumentParseError(
+                f"Could not read {format_name} document: truncated ZIP central directory."
+            )
+
+        offset = 0
+        actual_entries = 0
+        while offset < len(directory):
+            if directory[offset : offset + 4] == b"PK\x05\x05":
+                if offset + 6 > len(directory):
+                    break
+                signature_size = int.from_bytes(directory[offset + 4 : offset + 6], "little")
+                if offset + 6 + signature_size == len(directory):
+                    offset = len(directory)
+                    break
+            if (
+                offset + 46 > len(directory)
+                or directory[offset : offset + 4] != b"PK\x01\x02"
+            ):
+                raise DocumentParseError(
+                    f"Could not read {format_name} document: malformed ZIP central directory."
+                )
+            name_size = int.from_bytes(directory[offset + 28 : offset + 30], "little")
+            extra_size = int.from_bytes(directory[offset + 30 : offset + 32], "little")
+            comment_size = int.from_bytes(directory[offset + 32 : offset + 34], "little")
+            offset += 46 + name_size + extra_size + comment_size
+            if offset > len(directory):
+                raise DocumentParseError(
+                    f"Could not read {format_name} document: truncated ZIP central directory."
+                )
+            actual_entries += 1
+            if actual_entries > _MAX_ZIP_ENTRIES:
+                raise ResourceLimitError(
+                    f"{format_name} ZIP exceeds maximum entry count ({_MAX_ZIP_ENTRIES})."
+                )
+        if offset != len(directory) or actual_entries != entries:
+            raise DocumentParseError(
+                f"Could not read {format_name} document: inconsistent ZIP central directory."
+            )
+    except (DocumentParseError, ResourceLimitError):
+        raise
+    except (OSError, OverflowError, ValueError) as error:
+        raise DocumentParseError(
+            f"Could not read {format_name} document: {error}"
+        ) from error
+    finally:
+        stream.seek(position)
 
 
 def _check_decompressed_xml_parts(
@@ -277,6 +408,7 @@ def _load_binary_document(
             ) from error
 
         try:
+            _check_zip_directory_limits(source, suffix)
             _check_decompressed_xml_parts(source, suffix, limits)
             word_document = WordDocument(source)
         except (BadZipFile, PackageNotFoundError, XMLSyntaxError) as error:
@@ -473,6 +605,7 @@ def _load_binary_document(
                 "Reading ODT requires odfpy. Install it with `pip install LFSDC[odt]`."
             ) from error
         try:
+            _check_zip_directory_limits(source, suffix)
             _check_decompressed_xml_parts(source, suffix, limits)
             parser = make_parser()
             parser.setFeature(handler.feature_namespaces, 1)

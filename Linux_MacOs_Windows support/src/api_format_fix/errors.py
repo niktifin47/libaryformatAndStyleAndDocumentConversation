@@ -3,4 +3,4 @@ class DocumentParseError(ValueError):
 
 
 class ResourceLimitError(ValueError):
-    """Raised when an input exceeds a caller-configured resource limit."""
+    """Raised when an input exceeds a built-in or caller-configured resource limit."""
