@@ -24,12 +24,12 @@ jobs:
       - run: python -m build
       - name: Generate Python SBOMs
         run: python scripts/create_release_sboms.py --output-dir "$RUNNER_TEMP/release-sboms" dist/*.whl dist/*.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-sboms
           path: ${{ runner.temp }}/release-sboms/*.cdx.json
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-distributions
           path: Linux_MacOs_Windows support/dist/*
@@ -50,12 +50,12 @@ jobs:
       - run: Compress-Archive -Path dist\api-format-fix.exe -DestinationPath dist\api-format-fix-windows-x64.zip
       - name: Generate Windows SBOM
         run: python scripts\create_release_sboms.py --output-dir "$env:RUNNER_TEMP\release-sboms" dist\api-format-fix-windows-x64.zip
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-sbom
           path: ${{ runner.temp }}/release-sboms/*.cdx.json
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-app
           path: Linux_MacOs_Windows support\dist\api-format-fix-windows-x64.zip
