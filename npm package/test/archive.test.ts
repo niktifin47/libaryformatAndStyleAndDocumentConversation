@@ -69,3 +69,31 @@ test("malformed ZIP directory metadata is rejected", () => {
   }
   assert.throws(() => readZipEntries(new Uint8Array(), [], "ODT"), /missing ZIP end record/);
 });
+
+test("ZIP central-directory signatures and actual entry counts are checked", () => {
+  const original = zip({ "content.xml": "content" });
+  const { end, start } = directoryFields(original);
+  const signature = new Uint8Array(original.length + 6);
+  signature.set(original.subarray(0, end));
+  signature.set(original.subarray(end), end + 6);
+  const signatureView = new DataView(signature.buffer);
+  signatureView.setUint32(end, 0x05054b50, true);
+  signatureView.setUint32(end + 6 + 12, end - start + 6, true);
+  assert.equal(
+    new TextDecoder().decode(readZipEntries(signature, ["content.xml"], "ODT").get("content.xml")),
+    "content",
+  );
+  signatureView.setUint16(end + 4, 1, true);
+  assert.throws(() => readZipEntries(signature, [], "ODT"), /malformed ZIP central directory/);
+
+  const record = original.subarray(start, end);
+  const many = new Uint8Array(start + record.length * 10_001 + 22);
+  many.set(original.subarray(0, start));
+  for (let index = 0; index < 10_001; index++) {
+    many.set(record, start + record.length * index);
+  }
+  const manyEnd = many.length - 22;
+  many.set(original.subarray(end), manyEnd);
+  new DataView(many.buffer).setUint32(manyEnd + 12, record.length * 10_001, true);
+  assert.throws(() => readZipEntries(many, [], "ODT"), /maximum entry count/);
+});
