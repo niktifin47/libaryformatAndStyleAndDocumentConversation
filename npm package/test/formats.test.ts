@@ -303,6 +303,50 @@ test("decompressed size limits apply per XML part read from archives", async () 
   );
 });
 
+test("total decompressed size limit includes every DOCX and ODT archive entry", async () => {
+  const withAttachment = (bytes: Uint8Array): Uint8Array => {
+    const entries: Record<string, string> = {};
+    for (const [name, content] of Object.entries(unzipSync(bytes))) {
+      entries[name] = strFromU8(content);
+    }
+    entries["custom/attachment.bin"] = "a".repeat(1024);
+    return zip(entries);
+  };
+  const packages = [
+    {
+      suffix: ".docx",
+      bytes: withAttachment(docx(paragraph(run("text")))),
+      expected: "text\n",
+    },
+    {
+      suffix: ".odt",
+      bytes: withAttachment(odt("<text:p>text</text:p>")),
+      expected: "text\n",
+    },
+  ] as const;
+
+  for (const { suffix, bytes, expected } of packages) {
+    const totalSize = Object.values(unzipSync(bytes)).reduce(
+      (total, entry) => total + entry.length,
+      0,
+    );
+    assert.equal(
+      await formatContent(bytes, suffix, ".md", {
+        resourceLimits: { maxTotalDecompressedBytes: totalSize },
+      }),
+      expected,
+    );
+    await assert.rejects(
+      formatContent(bytes, suffix, ".md", {
+        resourceLimits: { maxTotalDecompressedBytes: totalSize - 1 },
+      }),
+      (error) =>
+        error instanceof ResourceLimitError &&
+        /maxTotalDecompressedBytes/.test(error.message),
+    );
+  }
+});
+
 // --- ODT ---
 
 test("ODT input extracts headings, paragraphs, spaces, tabs, and breaks", async () => {

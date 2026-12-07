@@ -87,6 +87,16 @@ def main() -> None:
         help="Reject documents extracting more than this many text characters",
     )
     parser.add_argument(
+        "--max-decompressed-bytes",
+        type=_positive_integer,
+        help="Reject DOCX/ODT XML parts larger than this many decompressed bytes",
+    )
+    parser.add_argument(
+        "--max-total-decompressed-bytes",
+        type=_positive_integer,
+        help="Reject DOCX/ODT archives exceeding this many decompressed bytes in total",
+    )
+    parser.add_argument(
         "--remove-hidden-characters",
         action="store_true",
         help="Explicitly remove suspicious invisible/control characters found in extracted text",
@@ -118,6 +128,8 @@ def main() -> None:
         max_input_bytes=args.max_input_bytes,
         max_pdf_pages=args.max_pdf_pages,
         max_text_chars=args.max_text_chars,
+        max_decompressed_bytes=args.max_decompressed_bytes,
+        max_total_decompressed_bytes=args.max_total_decompressed_bytes,
     )
     try:
         remove_hidden = args.remove_hidden_characters

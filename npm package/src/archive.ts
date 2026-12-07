@@ -13,7 +13,7 @@ function describeError(error: unknown): string {
 
 /**
  * Read selected entries from a ZIP archive. Only the requested entries are inflated, and a declared
- * size above `maxDecompressedBytes` is rejected before any allocation.
+ * size above either configured decompression limit is rejected before any allocation.
  */
 export function readZipEntries(
   data: Uint8Array,
@@ -22,9 +22,19 @@ export function readZipEntries(
   limits?: ResourceLimits | null,
 ): Map<string, Uint8Array> {
   const limit = limits?.maxDecompressedBytes ?? undefined;
+  const totalLimit = limits?.maxTotalDecompressedBytes ?? undefined;
+  let declaredTotal = 0;
   try {
     const files = unzipSync(data, {
       filter(file) {
+        if (totalLimit !== undefined) {
+          if (file.originalSize > totalLimit - declaredTotal) {
+            throw new ResourceLimitError(
+              `${format} ZIP exceeds configured maxTotalDecompressedBytes (${totalLimit}).`,
+            );
+          }
+          declaredTotal += file.originalSize;
+        }
         if (!wanted.includes(file.name)) return false;
         if (limit !== undefined && file.originalSize > limit) {
           throw new ResourceLimitError(
