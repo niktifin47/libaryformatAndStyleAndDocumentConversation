@@ -45,7 +45,7 @@ api-format-fix --list-presets
 api-format-fix --diagnostics
 ```
 
-Options: `--preset`, `--color-scheme`, `--font-family`, `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, `--remove-hidden-characters`, `--debug`, `--version`. Errors are concise unless `--debug` is given.
+Options: `--preset`, `--color-scheme`, `--font-family`, `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, `--max-total-decompressed-bytes`, `--remove-hidden-characters`, `--debug`, `--version`. Errors are concise unless `--debug` is given.
 
 ## API
 
@@ -125,11 +125,11 @@ Document input is untrusted. Text is escaped before it is written to HTML, DOCX 
 
 ```ts
 await formatFile("input.pdf", "output.html", {
-  resourceLimits: { maxInputBytes: 20_000_000, maxPdfPages: 200, maxTextChars: 2_000_000, maxDecompressedBytes: 40_000_000 },
+  resourceLimits: { maxInputBytes: 20_000_000, maxPdfPages: 200, maxTextChars: 2_000_000, maxDecompressedBytes: 40_000_000, maxTotalDecompressedBytes: 80_000_000 },
 });
 ```
 
-All limits are unset by default. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, and `maxDecompressedBytes` bounds each XML part read independently: `word/document.xml`, `word/styles.xml`, and `word/numbering.xml` in DOCX, or `content.xml` in ODT. It does not cap total ZIP expansion. Independently of those limits, XML nested deeper than 256 levels (DOCX/ODT) and HTML nested deeper than 512 elements are rejected with a `DocumentParseError`, because deeper documents make the parsers quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, so isolate processing of hostile files with process-level limits. The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
+All limits are unset by default. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, `maxDecompressedBytes` bounds each XML part read independently (`word/document.xml`, `word/styles.xml`, and `word/numbering.xml` in DOCX, or `content.xml` in ODT), and `maxTotalDecompressedBytes` bounds the declared decompressed size of all ZIP entries in a DOCX or ODT archive. Independently of those limits, XML nested deeper than 256 levels (DOCX/ODT) and HTML nested deeper than 512 elements are rejected with a `DocumentParseError`, because deeper documents make the parsers quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, so isolate processing of hostile files with process-level limits. The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
 
 ## Differences from the Python package
 

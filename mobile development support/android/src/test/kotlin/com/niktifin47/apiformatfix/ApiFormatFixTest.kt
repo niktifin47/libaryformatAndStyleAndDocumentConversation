@@ -361,6 +361,9 @@ class ApiFormatFixTest {
         assertThrows(IllegalArgumentException::class.java) {
             ResourceLimits(maxTextChars = 0)
         }
+        assertThrows(IllegalArgumentException::class.java) {
+            ResourceLimits(maxTotalDecompressedBytes = 0)
+        }
     }
 
     @Test
@@ -582,6 +585,42 @@ class ApiFormatFixTest {
             ApiFormatFix.formatContent(context, "%PDF-1.7\n".toByteArray(), "pdf", "md")
         }
         assertTrue(truncatedPdfError.message!!.contains("Could not read PDF document"))
+    }
+
+    @Test
+    fun totalDecompressedDocxLimitCountsEveryZipEntry() {
+        val context = RuntimeEnvironment.getApplication()
+        val documentXml =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Document text</w:t></w:r></w:p></w:body></w:document>"""
+        val attachment = "a".repeat(1024)
+        val documentBytes = documentXml.toByteArray(Charsets.UTF_8).size
+        val totalBytes = documentBytes + attachment.toByteArray(Charsets.UTF_8).size
+        val docx = docxWithEntries(
+            mapOf(
+                "word/document.xml" to documentXml,
+                "custom/attachment.bin" to attachment,
+            ),
+        )
+
+        assertTrue(
+            "Document text" in ApiFormatFix.formatContent(
+                context,
+                docx,
+                "docx",
+                "md",
+                resourceLimits = ResourceLimits(maxTotalDecompressedBytes = totalBytes.toLong()),
+            ).toString(Charsets.UTF_8),
+        )
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatContent(
+                context,
+                docx,
+                "docx",
+                "md",
+                resourceLimits =
+                    ResourceLimits(maxTotalDecompressedBytes = totalBytes.toLong() - 1),
+            )
+        }
     }
 
     @Test

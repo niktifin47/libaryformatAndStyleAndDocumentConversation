@@ -347,6 +347,117 @@ def test_extracted_text_limit_applies_to_docx_and_pdf():
         )
 
 
+@pytest.mark.parametrize("suffix", [".docx", ".odt"])
+def test_resource_limits_cap_decompressed_xml_parts(
+    suffix: str, monkeypatch: pytest.MonkeyPatch
+):
+    from zipfile import ZipFile
+
+    if suffix == ".docx":
+        source = format_content("text", ".md", ".docx")
+    else:
+        from odf.opendocument import OpenDocumentText
+        from odf.text import P
+
+        source_stream = BytesIO()
+        document = OpenDocumentText()
+        paragraph = P()
+        paragraph.addText("text")
+        document.text.addElement(paragraph)
+        document.save(source_stream)
+        source = source_stream.getvalue()
+
+    rewritten = BytesIO()
+    with ZipFile(BytesIO(source)) as archive, ZipFile(rewritten, "w") as output:
+        xml_parts = {
+            info.filename: archive.read(info.filename)
+            for info in archive.infolist()
+            if info.filename.lower().endswith((".xml", ".rels"))
+        }
+        part_name = max(xml_parts, key=lambda name: len(xml_parts[name]))
+        limit = len(xml_parts[part_name])
+        assert sum(map(len, xml_parts.values())) > limit
+        for info in archive.infolist():
+            contents = archive.read(info.filename)
+            if info.filename == part_name:
+                contents += b" " * 16
+            output.writestr(info, contents)
+
+    from api_format_fix import renderer
+
+    original_zip_file = renderer.ZipFile
+
+    class NoOversizedPartInflation(original_zip_file):
+        def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+            name = name.filename if hasattr(name, "filename") else name
+            if name == part_name:
+                raise AssertionError("oversized part was inflated before its size check")
+            return super().open(name, mode, pwd, force_zip64=force_zip64)
+
+    assert format_content(
+        source, suffix, ".md", resource_limits=ResourceLimits(max_decompressed_bytes=limit)
+    )
+    monkeypatch.setattr(renderer, "ZipFile", NoOversizedPartInflation)
+    with pytest.raises(ResourceLimitError, match="max_decompressed_bytes"):
+        format_content(
+            rewritten.getvalue(),
+            suffix,
+            ".md",
+            resource_limits=ResourceLimits(max_decompressed_bytes=limit),
+        )
+
+
+def test_resource_limits_validate_max_decompressed_bytes():
+    with pytest.raises(ValueError, match="max_decompressed_bytes"):
+        ResourceLimits(max_decompressed_bytes=0)
+    with pytest.raises(ValueError, match="max_decompressed_bytes"):
+        ResourceLimits(max_decompressed_bytes=True)
+    with pytest.raises(ValueError, match="max_total_decompressed_bytes"):
+        ResourceLimits(max_total_decompressed_bytes=0)
+
+
+@pytest.mark.parametrize("suffix", [".docx", ".odt"])
+def test_total_decompressed_limit_counts_all_zip_entries(suffix: str):
+    from zipfile import ZipFile
+
+    if suffix == ".docx":
+        source = format_content("text", ".md", ".docx")
+    else:
+        from odf.opendocument import OpenDocumentText
+        from odf.text import P
+
+        source_stream = BytesIO()
+        document = OpenDocumentText()
+        paragraph = P()
+        paragraph.addText("text")
+        document.text.addElement(paragraph)
+        document.save(source_stream)
+        source = source_stream.getvalue()
+
+    expanded = BytesIO()
+    with ZipFile(BytesIO(source)) as archive, ZipFile(expanded, "w") as output:
+        for info in archive.infolist():
+            output.writestr(info, archive.read(info.filename))
+        output.writestr("custom/attachment.bin", b"a" * 1024)
+
+    with ZipFile(BytesIO(expanded.getvalue())) as archive:
+        total_size = sum(info.file_size for info in archive.infolist())
+
+    assert "text" in format_content(
+        expanded.getvalue(),
+        suffix,
+        ".md",
+        resource_limits=ResourceLimits(max_total_decompressed_bytes=total_size),
+    )
+    with pytest.raises(ResourceLimitError, match="max_total_decompressed_bytes"):
+        format_content(
+            expanded.getvalue(),
+            suffix,
+            ".md",
+            resource_limits=ResourceLimits(max_total_decompressed_bytes=total_size - 1),
+        )
+
+
 def test_resource_limits_reject_pdf_page_count():
     one_page_pdf = format_content("Single page", ".md", ".pdf")
     assert "Single page" in format_content(

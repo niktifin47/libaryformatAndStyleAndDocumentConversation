@@ -58,9 +58,17 @@ export interface ResourceLimits {
   readonly maxTextChars?: number | null;
   /** Maximum decompressed size of each XML part read from a DOCX or ODT archive. */
   readonly maxDecompressedBytes?: number | null;
+  /** Maximum total decompressed size of all entries in a DOCX or ODT archive. */
+  readonly maxTotalDecompressedBytes?: number | null;
 }
 
-const LIMIT_NAMES = ["maxInputBytes", "maxPdfPages", "maxTextChars", "maxDecompressedBytes"] as const;
+const LIMIT_NAMES = [
+  "maxInputBytes",
+  "maxPdfPages",
+  "maxTextChars",
+  "maxDecompressedBytes",
+  "maxTotalDecompressedBytes",
+] as const;
 
 export function validateResourceLimits(limits: ResourceLimits | null | undefined): void {
   if (limits == null) return;

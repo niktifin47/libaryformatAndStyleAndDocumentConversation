@@ -2,6 +2,7 @@ import codecs
 import html
 import math
 import re
+import zlib
 from collections.abc import Mapping
 from dataclasses import replace
 from io import BytesIO
@@ -135,6 +136,85 @@ def _check_text_size(size: int, suffix: str, limits: ResourceLimits | None) -> N
         )
 
 
+def _check_decompressed_xml_parts(
+    source: Path | BinaryIO, suffix: str, limits: ResourceLimits | None
+) -> None:
+    part_limit = limits.max_decompressed_bytes if limits else None
+    total_limit = limits.max_total_decompressed_bytes if limits else None
+    if part_limit is None and total_limit is None:
+        return
+
+    try:
+        with ZipFile(source) as archive:
+            entries = archive.infolist()
+            if total_limit is not None:
+                declared_total = 0
+                for info in entries:
+                    if info.file_size > total_limit - declared_total:
+                        raise ResourceLimitError(
+                            f"{suffix.upper()} ZIP exceeds configured "
+                            f"max_total_decompressed_bytes ({total_limit})."
+                        )
+                    declared_total += info.file_size
+
+            actual_total = 0
+            for info in entries:
+                is_xml_part = info.filename.lower().endswith((".xml", ".rels"))
+                if not is_xml_part and total_limit is None:
+                    continue
+                current_part_limit = part_limit if is_xml_part else None
+                if current_part_limit is not None and info.file_size > current_part_limit:
+                    raise ResourceLimitError(
+                        f"{suffix.upper()} part {info.filename} exceeds configured "
+                        f"max_decompressed_bytes ({current_part_limit})."
+                    )
+                if (
+                    total_limit is not None
+                    and info.file_size > total_limit - actual_total
+                ):
+                    raise ResourceLimitError(
+                        f"{suffix.upper()} ZIP exceeds configured "
+                        f"max_total_decompressed_bytes ({total_limit})."
+                    )
+
+                part_total = 0
+                with archive.open(info) as part:
+                    while True:
+                        read_limit = 64 * 1024
+                        if current_part_limit is not None:
+                            read_limit = min(
+                                read_limit, current_part_limit - part_total + 1
+                            )
+                        if total_limit is not None:
+                            read_limit = min(
+                                read_limit, total_limit - actual_total + 1
+                            )
+                        chunk = part.read(read_limit)
+                        if not chunk:
+                            break
+                        part_total += len(chunk)
+                        actual_total += len(chunk)
+                        if (
+                            current_part_limit is not None
+                            and part_total > current_part_limit
+                        ):
+                            raise ResourceLimitError(
+                                f"{suffix.upper()} part {info.filename} exceeds configured "
+                                f"max_decompressed_bytes ({current_part_limit})."
+                            )
+                        if total_limit is not None and actual_total > total_limit:
+                            raise ResourceLimitError(
+                                f"{suffix.upper()} ZIP exceeds configured "
+                                f"max_total_decompressed_bytes ({total_limit})."
+                            )
+    except ResourceLimitError:
+        raise
+    except (BadZipFile, EOFError, NotImplementedError, RuntimeError, zlib.error) as error:
+        raise DocumentParseError(
+            f"Could not read {suffix.upper()} document: {error}"
+        ) from error
+
+
 def _check_document_text_size(
     document: Document, suffix: str, limits: ResourceLimits | None
 ) -> None:
@@ -197,6 +277,7 @@ def _load_binary_document(
             ) from error
 
         try:
+            _check_decompressed_xml_parts(source, suffix, limits)
             word_document = WordDocument(source)
         except (BadZipFile, PackageNotFoundError, XMLSyntaxError) as error:
             raise DocumentParseError(f"Could not read DOCX document: {error}") from error
@@ -392,6 +473,7 @@ def _load_binary_document(
                 "Reading ODT requires odfpy. Install it with `pip install LFSDC[odt]`."
             ) from error
         try:
+            _check_decompressed_xml_parts(source, suffix, limits)
             parser = make_parser()
             parser.setFeature(handler.feature_namespaces, 1)
             parser.setFeature(handler.feature_external_ges, 0)
