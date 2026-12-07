@@ -52,7 +52,7 @@ format_file(
 
 The `.cv` extension is treated as Markdown text, so headings and lists can be used in a CV source file.
 `format_file` uses the paths supplied by the caller, including absolute paths outside the current working directory. Applications that accept paths from untrusted users should validate and constrain them to an allowed directory before calling the library.
-For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, and `--max-total-decompressed-bytes` options can reject oversized input or extraction. `max_decompressed_bytes` caps each DOCX/ODT XML package part, while `max_total_decompressed_bytes` caps the sum of all ZIP entries. Limits are not a parser sandbox and do not guarantee bounded intermediate memory for every third-party parser; impose process-level CPU/memory limits for hostile files.
+For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, and `--max-total-decompressed-bytes` options can reject oversized input or extraction. `max_decompressed_bytes` caps each DOCX/ODT XML package part, while `max_total_decompressed_bytes` caps the sum of all ZIP entries. DOCX and ODT ZIP archives are also always rejected if they contain more than 10,000 entries or have a central directory larger than 16 MiB. Limits are not a parser sandbox and do not guarantee bounded intermediate memory for every third-party parser; impose process-level CPU/memory limits for hostile files.
 
 ```python
 from api_format_fix import ResourceLimits, format_file
@@ -178,7 +178,7 @@ val markdown = ApiFormatFix.formatContent(
 )
 ```
 
-All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml` and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
+All configurable limits default to `null` (unlimited). DOCX ZIP archives are always rejected if they contain more than 10,000 entries or have a central directory larger than 16 MiB. `maxDecompressedBytes` applies separately to the DOCX `word/document.xml` and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
 
 ## npm and Node.js
 
