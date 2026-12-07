@@ -13,7 +13,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: dorny/paths-filter@v3
+    - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
       id: filter
       with:
         filters: |
@@ -21,13 +21,12 @@ runs:
             - 'test-fixtures/**'
             - 'Linux_MacOs_Windows support/**'
             - 'scripts/**'
-            - '.github/actions/test-python/**'
-            - '.github/actions/platform-changes/**'
-            - '.github/workflows/ci.yml'
-            - '.github/workflows/codeql.yml'
-            - '.github/workflows/release.yml'
-            - '.github/workflows/merge-project-summary.yml'
-            - '.github/workflows/merged-pr-record.yml'
+            - 'docs/RECENT_MERGES.md'
+            - '.github/copilot-instructions.md'
+            - '.github/dependabot.yml'
+            - '.github/actions/**'
+            - '.github/skills/*/SKILL.md'
+            - '.github/workflows/**'
             - 'LICENSE'
           mobile:
             - 'test-fixtures/**'

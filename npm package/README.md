@@ -152,7 +152,9 @@ npm test   # runs TypeScript directly; needs Node.js 22.18 or later
 npm run build
 ```
 
-`npm publish` runs `npm run build` first (`prepack`) and publishes the `dist` directory.
+The `prepack` hook rebuilds `dist` before packaging. Maintainers should follow
+the [npm release checklist](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/blob/main/CONTRIBUTING.md#npm-release-checklist)
+to inspect the tarball and, for an approved hosted CI release, verify provenance.
 
 ## License
 

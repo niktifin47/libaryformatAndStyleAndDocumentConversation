@@ -317,7 +317,30 @@ npm run build
 
 Pull requests and pushes to main run tests for changed platforms only. Python checks cover Linux, Windows, and macOS with Python 3.10 through 3.14 and Linux distribution containers; Android runs tests, build, and lint; npm is type-checked, tested, built, and packed on Node.js 22 and 24. Changes to shared CI configuration run all platform checks. The stable `CI` summary fails if change detection or any required job fails. CodeQL analyzes affected languages on changes and all languages on its weekly schedule; PRs with no platform changes run Python CodeQL for the required code-scanning check. See [Contributing](CONTRIBUTING.md) for local commands and diagnostics. Pushing a tag starting with `v` builds Python distributions, publishes them to PyPI through Trusted Publishing, and attaches release assets to a GitHub Release.
 
-The same release workflow also builds a self-contained Windows CLI ZIP, generates WinGet manifests with the release URL and SHA-256 checksum of that release asset, and attaches a `SHA256SUMS.txt` file for the release artifacts. Submit those manifests to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) to make `winget install niktifin47.APIFormatFix` available after Microsoft accepts the package. No WinGet submission or npm publication is made by this repository's workflow; both require maintainer-controlled registry accounts and review. To publish the npm package, a maintainer runs `npm publish` in `npm package` (it builds first and is configured as public). A published checksum becomes available only after a maintainer creates and tests a tagged release.
+The same release workflow also builds a self-contained Windows CLI ZIP, generates WinGet manifests with the release URL and SHA-256 checksum of that release asset, and attaches a `SHA256SUMS.txt` file for the release artifacts. Submit those manifests to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) to make `winget install niktifin47.APIFormatFix` available after Microsoft accepts the package. No WinGet submission or npm publication is made by this repository's workflow; both require maintainer-controlled registry accounts and review. See the [npm release checklist](CONTRIBUTING.md#npm-release-checklist) for package validation, publishing, and provenance. A published checksum becomes available only after a maintainer creates and tests a tagged release.
+
+GitHub Releases include a CycloneDX 1.6 JSON SBOM (`<artifact>.cdx.json`) for
+each Python wheel, source archive, and Windows CLI ZIP. Each SBOM records the
+artifact's SHA-256 and is itself covered by `SHA256SUMS.txt`. The Python SBOMs
+identify the distribution without counting optional install-time dependencies
+as bundled. The Windows SBOM identifies CPython and installed Python packages
+matched to files or modules in the executable; it is marked incomplete and
+is not a full inventory of native libraries. SBOMs are not uploaded to PyPI.
+
+The release workflow also records signed SLSA build provenance for the
+Python wheels and Windows CLI ZIP in GitHub. Verify a downloaded wheel or ZIP
+with an authenticated GitHub CLI. Substitute the file path and its release tag:
+
+```bash
+gh attestation verify "PATH_TO_DOWNLOADED_FILE" \
+  --repo niktifin47/libaryformatAndStyleAndDocumentConversation \
+  --signer-workflow niktifin47/libaryformatAndStyleAndDocumentConversation/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
+```
+
+This checks the exact file bytes against a signed attestation from the release
+workflow for that tag. It does not cover source archives, SBOMs, or releases
+made before attestations were enabled, and does not establish reproducibility.
 
 ## License
 
