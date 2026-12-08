@@ -6,7 +6,7 @@ It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF
 
 ## Install
 
-Requires Node.js 22.13 or later. The package is ESM and also works from CommonJS with `require()` on Node.js 22.12+.
+The published package requires Node.js 22.13 or later, whether you use ESM `import` or CommonJS `require()`.
 
 ```shell
 npm install @niktifin47/api-format-fix
@@ -46,6 +46,14 @@ api-format-fix --diagnostics
 ```
 
 Options: `--preset`, `--color-scheme`, `--font-family`, `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, `--max-total-decompressed-bytes`, `--remove-hidden-characters`, `--debug`, `--version`. Errors are concise unless `--debug` is given.
+
+The Python and Node.js CLIs use the same exit codes: `0` for success and
+informational commands, `1` for unexpected or debug-mode failures, `2` for usage
+or handled formatting errors, and `130` when an interactive prompt is cancelled.
+Use `--json-errors` for structured errors, `-` with explicit format options for
+stdin/stdout, `--output-dir` for batch conversion, and `--config` and `--preview`
+for custom styling. See the [shared CLI guide](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/blob/main/docs/CLI.md)
+for the option syntax, style schema, and examples.
 
 ## API
 
@@ -145,10 +153,13 @@ The formats, presets, palettes, safety scan, and error behavior match the Python
 
 ## Development
 
+Use Node.js 22.18 or later to work on the package. The test runner executes
+TypeScript source directly and relies on type stripping being enabled by default.
+
 ```shell
 npm ci
 npm run typecheck
-npm test   # runs TypeScript directly; needs Node.js 22.18 or later
+npm test
 npm run build
 ```
 

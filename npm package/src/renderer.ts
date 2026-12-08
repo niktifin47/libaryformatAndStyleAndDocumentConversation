@@ -27,6 +27,7 @@ import { resolveStyle } from "./style.ts";
 import type { ResolvedStyle } from "./style.ts";
 import { trimEndPy } from "./text.ts";
 
+/** Styling controls shared by conversion and rendering. */
 export interface StyleOptions {
   /** A built-in preset name or a custom template. Defaults to `formal`. */
   readonly preset?: string | Template;
@@ -35,6 +36,7 @@ export interface StyleOptions {
   readonly fontFamily?: string | null;
 }
 
+/** Styling, text inspection, and resource limits for a conversion. */
 export interface FormatOptions extends StyleOptions {
   /** Remove invisible/control characters from extracted text. Text is preserved by default. */
   readonly removeHiddenCharacters?: boolean;
@@ -94,7 +96,7 @@ export function getFormatCapabilities(): Readonly<Record<string, FormatCapabilit
   return CAPABILITIES;
 }
 
-function normalizeSuffix(format: string): string {
+export function normalizeSuffix(format: string): string {
   const suffix = format.toLowerCase();
   if (!suffix) return "";
   return suffix.startsWith(".") ? suffix : `.${suffix}`;
@@ -327,8 +329,9 @@ async function readAtMost(path: string, limit: number): Promise<Uint8Array> {
 async function loadDocument(
   inputPath: string,
   limits: ResourceLimits | null | undefined,
+  inputFormat?: string,
 ): Promise<Document> {
-  const suffix = normalizeSuffix(extname(inputPath));
+  const suffix = normalizeSuffix(inputFormat ?? extname(inputPath));
   if (!canRead(suffix)) {
     throw new UnsupportedFormatError(`Unsupported input format ${describeSuffix(suffix)}.`);
   }
@@ -351,13 +354,14 @@ async function loadDocument(
   }
 }
 
-/** Scan extracted document text for suspicious invisible/control characters. */
+/** Scan for suspicious invisible/control characters; the format defaults to the file extension. */
 export async function inspectFile(
   path: string,
   resourceLimits?: ResourceLimits | null,
+  inputFormat?: string,
 ): Promise<readonly HiddenCharacterFinding[]> {
   validateResourceLimits(resourceLimits);
-  return inspectDocument(await loadDocument(path, resourceLimits));
+  return inspectDocument(await loadDocument(path, resourceLimits, inputFormat));
 }
 
 async function renderBinary(document: Document, suffix: string, style: ResolvedStyle): Promise<Uint8Array> {
@@ -375,12 +379,14 @@ export async function formatContent(
   outputFormat: TextOutputFormat,
   options?: FormatOptions,
 ): Promise<string>;
+/** Convert in-memory content to DOCX or PDF bytes. */
 export async function formatContent(
   input: string | Uint8Array,
   inputFormat: string,
   outputFormat: BinaryOutputFormat,
   options?: FormatOptions,
 ): Promise<Uint8Array>;
+/** Convert to a runtime-selected format; narrow the result to text or bytes before use. */
 export async function formatContent(
   input: string | Uint8Array,
   inputFormat: string,
@@ -428,21 +434,21 @@ export async function formatContent(
 }
 
 /**
- * Format a file; the output format comes from the destination extension. Paths are used as given,
+ * Format a file; formats default to the path extensions. Paths are used as given,
  * so applications handling untrusted paths must constrain them before calling.
  */
 export async function formatFile(
   inputPath: string,
   outputPath: string,
-  options: FormatOptions = {},
+  options: FormatOptions & { readonly inputFormat?: string; readonly outputFormat?: string } = {},
 ): Promise<string> {
-  const suffix = normalizeSuffix(extname(outputPath));
+  const suffix = normalizeSuffix(options.outputFormat ?? extname(outputPath));
   if (!canWrite(suffix)) {
     throw new UnsupportedFormatError(`Unsupported output format ${describeSuffix(suffix)}.`);
   }
 
   validateResourceLimits(options.resourceLimits);
-  let document = await loadDocument(inputPath, options.resourceLimits);
+  let document = await loadDocument(inputPath, options.resourceLimits, options.inputFormat);
   warnIfSuspicious(document);
   if (options.removeHiddenCharacters) document = removeSuspiciousCharacters(document);
 
