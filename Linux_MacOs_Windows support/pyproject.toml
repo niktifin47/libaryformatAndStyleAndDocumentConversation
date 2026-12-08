@@ -48,8 +48,8 @@ dev = [
 windows = ["pyinstaller>=6"]
 
 [project.urls]
-Homepage = "https://github.com/niktifin47/document-format-toolkit"
-Repository = "https://github.com/niktifin47/document-format-toolkit"
+Homepage = "https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation"
+Repository = "https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation"
 PyPI = "https://pypi.org/project/LFSDC/"
 
 [project.scripts]

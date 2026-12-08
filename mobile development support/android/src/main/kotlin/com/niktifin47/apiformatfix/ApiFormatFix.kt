@@ -27,6 +27,10 @@ import kotlin.math.roundToInt
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 
+/**
+ * Caller-supplied limits on input bytes, extracted text, PDF pages, and archive expansion.
+ * `null` leaves built-in safeguards in place. These limits are not a parser sandbox.
+ */
 data class ResourceLimits(
     val maxInputBytes: Long? = null,
     val maxPdfPages: Int? = null,
@@ -53,11 +57,14 @@ data class ResourceLimits(
     }
 }
 
+/** A built-in or caller-configured resource limit was exceeded. */
 class ResourceLimitException(message: String) : IllegalArgumentException(message)
 
+/** The input cannot be parsed, for example because a PDF is malformed or encrypted. */
 class DocumentParseException(message: String, cause: Throwable? = null) :
     IllegalArgumentException(message, cause)
 
+/** An invisible or control character found in one extracted text block. */
 data class HiddenCharacterFinding(
     val blockIndex: Int,
     val offset: Int,
@@ -65,12 +72,14 @@ data class HiddenCharacterFinding(
     val name: String,
 )
 
+/** Read/write support for a normalized format extension. */
 data class FormatCapability(
     val extension: String,
     val canRead: Boolean,
     val canWrite: Boolean,
 )
 
+/** Named styling preset with font sizes in points and a default color scheme. */
 data class FormatTemplate(
     val name: String,
     val fontFamily: String,
@@ -79,6 +88,7 @@ data class FormatTemplate(
     val colorScheme: String,
 )
 
+/** Named six-digit hexadecimal colors for document styling. */
 data class FormatColorScheme(
     val name: String,
     val text: String,
@@ -103,6 +113,7 @@ private data class NumberingList(
 
 private data class DocumentStyle(val template: FormatTemplate, val colors: FormatColorScheme)
 
+/** Convert and inspect extracted document text in an Android application. */
 object ApiFormatFix {
     private val supportedInputs = setOf(".md", ".cv", ".txt", ".docx", ".pdf")
     private val supportedOutputs = setOf(".md", ".cv", ".html", ".docx", ".pdf")
@@ -128,19 +139,27 @@ object ApiFormatFix {
                 },
         )
 
+    /** Built-in templates keyed by preset name. */
     val templates = mapOf(
         "formal" to FormatTemplate("formal", "Times New Roman", 11f, 16f, "navy"),
         "friendly" to FormatTemplate("friendly", "Arial", 11f, 16f, "teal"),
     )
 
+    /** Built-in colors keyed by scheme name. */
     val colorSchemes = mapOf(
         "navy" to FormatColorScheme("navy", "#202124", "#17365d", "#345f8c"),
         "teal" to FormatColorScheme("teal", "#263238", "#00695c", "#ef6c57"),
     )
 
+    /** Read-only format capabilities keyed by extension, including the leading dot. */
     @JvmStatic
     fun getFormatCapabilities(): Map<String, FormatCapability> = formatCapabilities
 
+    /**
+     * Convert Markdown, CV, or plain text to Markdown, CV, or HTML without a [Context].
+     * Suspicious characters are preserved unless [removeHiddenCharacters] is enabled.
+     * @throws ResourceLimitException if a resource limit is exceeded.
+     */
     @JvmStatic
     fun formatText(
         inputData: String,
@@ -159,6 +178,7 @@ object ApiFormatFix {
         removeHiddenCharacters,
     )
 
+    /** Convert text as in [formatText], using a custom template and optional custom colors. */
     @JvmStatic
     fun formatText(
         inputData: String,
@@ -203,6 +223,7 @@ object ApiFormatFix {
         return renderText(document, outputSuffix, style)
     }
 
+    /** Convert a Markdown, CV, or plain-text string; text outputs are UTF-8 bytes. */
     @JvmStatic
     fun formatContent(
         context: Context,
@@ -229,6 +250,7 @@ object ApiFormatFix {
         )
     }
 
+    /** Convert a string with a custom template and optional custom colors. */
     @JvmStatic
     fun formatContent(
         context: Context,
@@ -255,6 +277,12 @@ object ApiFormatFix {
         )
     }
 
+    /**
+     * Convert bytes; accepts UTF-8 text, DOCX, or PDF. Text outputs are UTF-8 bytes.
+     * Call [getFormatCapabilities] to check read/write support before converting.
+     * @throws DocumentParseException if the document cannot be parsed.
+     * @throws ResourceLimitException if a resource limit is exceeded.
+     */
     @JvmStatic
     fun formatContent(
         context: Context,
@@ -275,6 +303,7 @@ object ApiFormatFix {
         removeHiddenCharacters,
     )
 
+    /** Convert bytes with a custom template and optional custom colors. */
     @JvmStatic
     fun formatContent(
         context: Context,
@@ -336,6 +365,7 @@ object ApiFormatFix {
         .decode(ByteBuffer.wrap(data))
         .toString()
 
+    /** Find suspicious invisible/control characters in Markdown, CV, or plain text. */
     @JvmStatic
     fun inspectText(
         inputData: String,
@@ -352,6 +382,7 @@ object ApiFormatFix {
         return inspectDocument(document)
     }
 
+    /** Inspect a Markdown, CV, or plain-text string for suspicious characters. */
     @JvmStatic
     fun inspectContent(
         context: Context,
@@ -371,6 +402,7 @@ object ApiFormatFix {
         )
     }
 
+    /** Inspect extracted text from UTF-8 text bytes, DOCX, or PDF for suspicious characters. */
     @JvmStatic
     fun inspectContent(
         context: Context,
