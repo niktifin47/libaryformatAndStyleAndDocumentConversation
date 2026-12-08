@@ -160,7 +160,7 @@ The formats, presets, palettes, safety scan, and error behavior match the Python
 - The API is asynchronous and uses `camelCase` names and an options object.
 - DOCX and ODT are read and DOCX is written without extra packages; only PDF needs optional packages (`pdfkit` to write, `pdfjs-dist` to read).
 - HTML is tokenized by `htmlparser2`, so `<br>` is always a single line break and malformed nesting follows HTML5 implied-close rules.
-- RTF `\par` behavior merges consecutive paragraphs as in Python. Unknown declared code pages fall back to Windows-1252.
+- RTF `\par` behavior merges consecutive paragraphs as in Python. Unknown declared code pages fall back to Windows-1252, including deterministic decoding of bytes 0x80-0x9F across Node/ICU versions.
 - DOCX numbering definitions preserve ordered versus bulleted list type; separate numbering instances are represented in HTML, DOCX, and PDF output and by explicit numeric markers in Markdown. Nested list levels are flattened. Text inside DOCX tables is extracted as separate paragraphs, and separate ordered lists in DOCX output retain their start value (defaulting to 1).
 - Characters XML or the built-in PDF fonts cannot represent are replaced (`U+FFFD` in DOCX, `?` in PDF).
 - `maxDecompressedBytes` is an additional limit.

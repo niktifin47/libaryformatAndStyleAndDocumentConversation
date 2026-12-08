@@ -36,34 +36,31 @@ const CODE_PAGE_LABELS: Readonly<Record<number, string>> = {
   65001: "utf-8",
 };
 
-interface ByteDecoder {
-  decode(bytes: Uint8Array): string;
-}
+type DecodeBytes = (data: Uint8Array) => string;
 
-// Bytes 0x80-0x9F of Windows-1252; some Node 22 builds decode this label as Latin-1.
-const WINDOWS_1252_HIGH =
-  "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
-  "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+const WINDOWS_1252_CONTROLS =
+  "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021" +
+  "\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
+  "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014" +
+  "\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
 
-const WINDOWS_1252: ByteDecoder = {
-  decode(bytes: Uint8Array): string {
-    let text = "";
-    for (const byte of bytes) {
-      text += byte >= 0x80 && byte <= 0x9f ? WINDOWS_1252_HIGH[byte - 0x80] : String.fromCharCode(byte);
-    }
-    return text;
-  },
-};
+// Node/ICU versions disagree on these C1 bytes, so keep the fallback deterministic.
+const decodeWindows1252: DecodeBytes = (data) =>
+  Array.from(data, (byte) =>
+    byte >= 0x80 && byte <= 0x9f
+      ? WINDOWS_1252_CONTROLS.charAt(byte - 0x80)
+      : String.fromCharCode(byte),
+  ).join("");
 
-function createDecoder(codePage: number): ByteDecoder {
-  const label = CODE_PAGE_LABELS[codePage];
-  if (label === undefined || label === "windows-1252") {
-    return WINDOWS_1252;
-  }
+function createDecoder(codePage: number): DecodeBytes {
+  const label = CODE_PAGE_LABELS[codePage] ?? "windows-1252";
+  if (label === "windows-1252") return decodeWindows1252;
   try {
-    return new TextDecoder(label);
-  } catch {
-    return WINDOWS_1252;
+    const decoder = new TextDecoder(label);
+    return (data) => decoder.decode(data);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return decodeWindows1252;
   }
 }
 
@@ -158,7 +155,7 @@ function checkRtfComplexity(data: Uint8Array): void {
   }
 }
 
-function extractRtfText(rtf: string, decoder: ByteDecoder): string {
+function extractRtfText(rtf: string, decode: DecodeBytes): string {
   const out: string[] = [];
   const stack: Array<[number, boolean]> = [];
   let ignorable = false;
@@ -168,7 +165,7 @@ function extractRtfText(rtf: string, decoder: ByteDecoder): string {
 
   const flushBytes = (): void => {
     if (pendingBytes.length > 0) {
-      out.push(decoder.decode(Uint8Array.from(pendingBytes)));
+      out.push(decode(Uint8Array.from(pendingBytes)));
       pendingBytes = [];
     }
   };
@@ -251,9 +248,9 @@ export function readRtf(data: Uint8Array): Document {
   try {
     checkRtfComplexity(data);
     const declared = /\\ansicpg(\d+)/.exec(Buffer.from(data).toString("latin1"));
-    const decoder = createDecoder(declared ? Number(declared[1]) : 1252);
+    const decode = createDecoder(declared ? Number(declared[1]) : 1252);
     const text = stripTrailingBlanks(
-      extractRtfText(decoder.decode(data), decoder).replace(/\r\n/g, "\n").replace(/\r/g, "\n"),
+      extractRtfText(decode(data), decode).replace(/\r\n/g, "\n").replace(/\r/g, "\n"),
     );
     return parseMarkdown(text);
   } catch (error) {
