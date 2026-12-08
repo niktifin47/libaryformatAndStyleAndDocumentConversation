@@ -18,6 +18,6 @@ def test_shared_pdf_unicode_golden_text_round_trips():
 def test_builtin_reportlab_fonts_replace_cjk_cyrillic_and_emoji_glyphs():
     source = "CJK 世界 | Cyrillic Привет | emoji 😀"
     pdf = format_content(source, ".md", ".pdf")
-    extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text()
+    extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text().rstrip("\n")
 
-    assert extracted == "CJK ■■ | Cyrillic ■■■■■■ | emoji ■\n"
+    assert extracted == "CJK ■■ | Cyrillic ■■■■■■ | emoji ■"

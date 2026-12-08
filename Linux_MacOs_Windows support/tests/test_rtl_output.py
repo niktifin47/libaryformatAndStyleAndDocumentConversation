@@ -20,6 +20,6 @@ def test_builtin_reportlab_fonts_replace_unsupported_rtl_glyphs():
     fixture = Path(__file__).resolve().parents[2] / "test-fixtures" / "rtl.txt"
     source = fixture.read_text(encoding="utf-8").strip()
     pdf = format_content(source, ".md", ".pdf")
-    extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text()
+    extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text().rstrip("\n")
 
-    assert extracted == "■■■■■ ■■■■■■■\n"
+    assert extracted == "■■■■■ ■■■■■■■"
