@@ -702,6 +702,52 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun docxZipEntryCountAndCentralDirectoryLimitsApply() {
+        val context = RuntimeEnvironment.getApplication()
+        val documentXml =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>bounded</w:t></w:r></w:p></w:body></w:document>"""
+
+        fun entriesWithCount(count: Int): Map<String, String> =
+            buildMap {
+                put("word/document.xml", documentXml)
+                repeat(count - 1) { index -> put("custom/$index.bin", "") }
+            }
+
+        assertTrue(
+            "bounded" in ApiFormatFix.formatContent(
+                context,
+                docxWithEntries(entriesWithCount(10_000)),
+                "docx",
+                "md",
+            ).toString(Charsets.UTF_8),
+        )
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatContent(
+                context,
+                docxWithEntries(entriesWithCount(10_001)),
+                "docx",
+                "md",
+            )
+        }
+
+        val oversizedDirectory = docxWithDocumentXml(documentXml)
+        val endRecord = (oversizedDirectory.size - 22 downTo 0).firstOrNull { offset ->
+            (oversizedDirectory[offset].toInt() and 0xff) == 0x50 &&
+                (oversizedDirectory[offset + 1].toInt() and 0xff) == 0x4b &&
+                (oversizedDirectory[offset + 2].toInt() and 0xff) == 0x05 &&
+                (oversizedDirectory[offset + 3].toInt() and 0xff) == 0x06
+        } ?: throw AssertionError("ZIP end record not found")
+        val declaredSize = 16 * 1024 * 1024 + 1
+        repeat(4) { index ->
+            oversizedDirectory[endRecord + 12 + index] =
+                (declaredSize ushr (8 * index)).toByte()
+        }
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatContent(context, oversizedDirectory, "docx", "md")
+        }
+    }
+
+    @Test
     fun hiddenCharacterInspectionAndCleanupAreOptIn() {
         val context = RuntimeEnvironment.getApplication()
         val source = "safe\u2066secret\u2069\u00a0👩\u200d💻"

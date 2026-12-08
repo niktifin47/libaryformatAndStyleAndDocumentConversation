@@ -124,6 +124,8 @@ object ApiFormatFix {
     private val listPattern = Regex("^\\s*([-*+]|\\d+[.)])\\s+(.+?)\\s*$")
     private val fontPattern = Regex("[A-Za-z0-9 ,'-]+")
     private val colorPattern = Regex("#[0-9a-fA-F]{6}")
+    private const val MAX_ZIP_ENTRIES = 10_000
+    private const val MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024
     private const val WORD_NAMESPACE =
         "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     private val formatCapabilities: Map<String, FormatCapability> =
@@ -1020,7 +1022,7 @@ ${output.joinToString("\n")}
         return resolved
     }
 
-    private fun requireZipEndRecord(data: ByteArray): Int {
+    private fun validateZipDirectory(data: ByteArray) {
         if (data.size < 22) {
             throw DocumentParseException(
                 "Could not read DOCX document: truncated ZIP archive (missing end record).",
@@ -1028,90 +1030,137 @@ ${output.joinToString("\n")}
         }
         val lastPossibleOffset = data.size - 22
         val firstPossibleOffset = maxOf(0, lastPossibleOffset - 0xffff)
+        var endOffset = -1
         for (offset in lastPossibleOffset downTo firstPossibleOffset) {
             if (readZipUInt32(data, offset) != 0x06054b50L) continue
             val commentLength = readZipUInt16(data, offset + 20)
-            if (offset + 22 + commentLength == data.size) return offset
+            if (lastPossibleOffset - offset == commentLength) {
+                endOffset = offset
+                break
+            }
         }
-        throw DocumentParseException(
-            "Could not read DOCX document: truncated ZIP archive (missing end record).",
-        )
-    }
-
-    private fun validateZipDirectory(data: ByteArray) {
-        val endRecord = requireZipEndRecord(data)
-        val entriesOnDisk = readZipUInt16(data, endRecord + 8)
-        val totalEntries = readZipUInt16(data, endRecord + 10)
-        val directorySize = readZipUInt32(data, endRecord + 12)
-        val directoryStart = readZipUInt32(data, endRecord + 16)
+        if (endOffset < 0) {
+            throw DocumentParseException(
+                "Could not read DOCX document: truncated ZIP archive (missing end record).",
+            )
+        }
         if (
-            readZipUInt16(data, endRecord + 4) != 0 ||
-            readZipUInt16(data, endRecord + 6) != 0 ||
-            entriesOnDisk != totalEntries
+            readZipUInt16(data, endOffset + 4) != 0 ||
+            readZipUInt16(data, endOffset + 6) != 0 ||
+            readZipUInt16(data, endOffset + 8) != readZipUInt16(data, endOffset + 10)
         ) {
             throw DocumentParseException("Could not read DOCX document: multi-disk ZIP is unsupported.")
         }
-        if (totalEntries > MAX_ZIP_ENTRIES) throw zipEntryLimit()
+
+        var entryCount = readZipUInt16(data, endOffset + 10)
+        var directorySize = readZipUInt32(data, endOffset + 12)
+        var directoryEnd = endOffset
+        val locatorOffset = endOffset - 20
+        if (locatorOffset >= 0 && readZipUInt32(data, locatorOffset) == 0x07064b50L) {
+            val rawOffset = readZipUInt64(data, locatorOffset + 8)
+            val candidates = listOf(
+                if (rawOffset <= Int.MAX_VALUE) rawOffset.toInt() else -1,
+                locatorOffset - 56,
+            )
+            var zip64Offset = -1
+            for (candidate in candidates) {
+                if (candidate < 0 || candidate > locatorOffset - 56) continue
+                if (readZipUInt32(data, candidate) != 0x06064b50L) continue
+                val recordSize = readZipUInt64(data, candidate + 4)
+                if (recordSize < 44 || recordSize != (locatorOffset - candidate - 12).toLong()) {
+                    continue
+                }
+                zip64Offset = candidate
+                entryCount = readZipUInt64(data, candidate + 32)
+                    .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                directorySize = readZipUInt64(data, candidate + 40)
+                break
+            }
+            if (zip64Offset < 0) {
+                throw DocumentParseException(
+                    "Could not read DOCX document: malformed ZIP64 end record.",
+                )
+            }
+            directoryEnd = zip64Offset
+        }
+
+        if (entryCount > MAX_ZIP_ENTRIES) {
+            throw zipEntryLimit()
+        }
         if (directorySize > MAX_ZIP_CENTRAL_DIRECTORY_BYTES) {
             throw ResourceLimitException(
                 "DOCX ZIP central directory exceeds maximum size " +
                     "($MAX_ZIP_CENTRAL_DIRECTORY_BYTES bytes).",
             )
         }
-        if (
-            directorySize == 0xffffffffL ||
-            directoryStart == 0xffffffffL ||
-            directoryStart + directorySize > endRecord ||
-            directoryStart > Int.MAX_VALUE
-        ) {
+        val directoryStart = directoryEnd - directorySize.toInt()
+        if (directoryStart < 0) {
             throw DocumentParseException(
                 "Could not read DOCX document: malformed ZIP central directory.",
             )
         }
 
-        val directoryEnd = directoryStart + directorySize
-        var offset = directoryStart.toInt()
+        var offset = directoryStart
         var actualEntries = 0
-        while (offset.toLong() < directoryEnd) {
-            if (offset > data.size - 46 || readZipUInt32(data, offset) != 0x02014b50L) {
+        while (offset < directoryEnd) {
+            val remaining = directoryEnd - offset
+            if (remaining < 4) {
                 throw DocumentParseException(
                     "Could not read DOCX document: malformed ZIP central directory.",
                 )
             }
-            val compressedSize = readZipUInt32(data, offset + 20)
-            val uncompressedSize = readZipUInt32(data, offset + 24)
+            val signature = readZipUInt32(data, offset)
+            if (signature == 0x05054b50L && remaining >= 6) {
+                val signatureSize = readZipUInt16(data, offset + 4)
+                if (6 + signatureSize == remaining) {
+                    offset = directoryEnd
+                    break
+                }
+            }
+            if (signature != 0x02014b50L || remaining < 46) {
+                throw DocumentParseException(
+                    "Could not read DOCX document: malformed ZIP central directory.",
+                )
+            }
             val nameLength = readZipUInt16(data, offset + 28)
-            val extraLength = readZipUInt16(data, offset + 30)
-            val commentLength = readZipUInt16(data, offset + 32)
-            val nextOffset = offset.toLong() + 46 + nameLength + extraLength + commentLength
-            if (nextOffset > directoryEnd || nextOffset > data.size) {
+            val recordSize =
+                46 + nameLength +
+                    readZipUInt16(data, offset + 30) +
+                    readZipUInt16(data, offset + 32)
+            val nextOffset = offset.toLong() + recordSize
+            if (nextOffset > directoryEnd) {
                 throw DocumentParseException(
                     "Could not read DOCX document: truncated ZIP central directory.",
                 )
             }
-            if (compressedSize == 0xffffffffL || uncompressedSize == 0xffffffffL) {
-                throw ResourceLimitException(
-                    "DOCX ZIP64 entries cannot be checked against the maximum compression ratio.",
-                )
-            }
-            val name = String(data, offset + 46, nameLength, Charsets.UTF_8)
-            if (
-                uncompressedSize > 0 &&
-                (compressedSize == 0L ||
-                    uncompressedSize > compressedSize * MAX_ZIP_COMPRESSION_RATIO)
-            ) {
-                throw ResourceLimitException(
-                    "DOCX part $name exceeds the maximum ZIP compression ratio " +
-                        "($MAX_ZIP_COMPRESSION_RATIO:1).",
-                )
-            }
+            checkZipCompressionRatio(data, offset, nameLength)
             offset = nextOffset.toInt()
             actualEntries++
             if (actualEntries > MAX_ZIP_ENTRIES) throw zipEntryLimit()
         }
-        if (offset.toLong() != directoryEnd || actualEntries != totalEntries) {
+        if (offset != directoryEnd || actualEntries != entryCount) {
             throw DocumentParseException(
                 "Could not read DOCX document: inconsistent ZIP central directory.",
+            )
+        }
+    }
+
+    private fun checkZipCompressionRatio(data: ByteArray, offset: Int, nameLength: Int) {
+        val compressedSize = readZipUInt32(data, offset + 20)
+        val uncompressedSize = readZipUInt32(data, offset + 24)
+        if (compressedSize == 0xffffffffL || uncompressedSize == 0xffffffffL) {
+            throw ResourceLimitException(
+                "DOCX ZIP64 entries cannot be checked against the maximum compression ratio.",
+            )
+        }
+        if (
+            uncompressedSize > 0 &&
+            (compressedSize == 0L || uncompressedSize > compressedSize * MAX_ZIP_COMPRESSION_RATIO)
+        ) {
+            val name = String(data, offset + 46, nameLength, Charsets.UTF_8)
+            throw ResourceLimitException(
+                "DOCX part $name exceeds the maximum ZIP compression ratio " +
+                    "($MAX_ZIP_COMPRESSION_RATIO:1).",
             )
         }
     }
@@ -1134,6 +1183,11 @@ ${output.joinToString("\n")}
     private fun readZipUInt32(data: ByteArray, offset: Int): Long =
         (readZipUInt16(data, offset).toLong()) or
             (readZipUInt16(data, offset + 2).toLong() shl 16)
+
+    private fun readZipUInt64(data: ByteArray, offset: Int): Long {
+        val high = readZipUInt32(data, offset + 4)
+        return if (high == 0L) readZipUInt32(data, offset) else Long.MAX_VALUE
+    }
 
     private fun readEntry(
         zip: ZipInputStream,

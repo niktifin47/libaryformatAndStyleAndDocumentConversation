@@ -625,6 +625,54 @@ test("total decompressed size limit includes every DOCX and ODT archive entry", 
   }
 });
 
+test("ZIP entry count and central-directory limits apply to DOCX and ODT", async () => {
+  for (const { suffix, bytes } of [
+    { suffix: ".docx", bytes: docx(paragraph(run("bounded"))) },
+    { suffix: ".odt", bytes: odt("<text:p>bounded</text:p>") },
+  ] as const) {
+    const archiveWithEntryCount = (entryCount: number): Uint8Array => {
+      const entries: Record<string, string> = {};
+      for (const [name, content] of Object.entries(unzipSync(bytes))) {
+        entries[name] = strFromU8(content);
+      }
+      const extraEntries = entryCount - Object.keys(entries).length;
+      for (let index = 0; index < extraEntries; index++) {
+        entries[`custom/${index}.bin`] = "";
+      }
+      return zip(entries);
+    };
+
+    assert.equal(
+      await formatContent(archiveWithEntryCount(10_000), suffix, ".md"),
+      "bounded\n",
+    );
+    const oversizedCount = archiveWithEntryCount(10_001);
+    await assert.rejects(
+      formatContent(oversizedCount, suffix, ".md"),
+      (error) => error instanceof ResourceLimitError && /maximum entry count/.test(error.message),
+    );
+    oversizedCount.set([1, 0, 1, 0], oversizedCount.length - 14);
+    await assert.rejects(
+      formatContent(oversizedCount, suffix, ".md"),
+      (error) => error instanceof ResourceLimitError && /maximum entry count/.test(error.message),
+    );
+
+    const oversizedDirectory = bytes.slice();
+    const endRecord = oversizedDirectory.length - 22;
+    new DataView(
+      oversizedDirectory.buffer,
+      oversizedDirectory.byteOffset,
+      oversizedDirectory.byteLength,
+    ).setUint32(endRecord + 12, 16 * 1024 * 1024 + 1, true);
+    await assert.rejects(
+      formatContent(oversizedDirectory, suffix, ".md"),
+      (error) =>
+        error instanceof ResourceLimitError &&
+        /central directory exceeds maximum size/.test(error.message),
+    );
+  }
+});
+
 // --- ODT ---
 
 test("ODT input extracts headings, paragraphs, spaces, tabs, and breaks", async () => {

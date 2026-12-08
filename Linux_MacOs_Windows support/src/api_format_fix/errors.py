@@ -7,7 +7,7 @@ class DocumentParseError(ApiFormatFixError, ValueError):
 
 
 class ResourceLimitError(ApiFormatFixError, ValueError):
-    """Raised when an input exceeds a caller-configured resource limit."""
+    """Raised when an input exceeds a built-in or caller-configured resource limit."""
 
 
 class UnsupportedFormatError(ApiFormatFixError, ValueError):

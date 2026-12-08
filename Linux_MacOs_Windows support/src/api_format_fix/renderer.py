@@ -161,6 +161,83 @@ def _check_rtf_complexity(data: bytes) -> None:
         index += 1
 
 
+def get_format_capabilities() -> Mapping[str, FormatCapability]:
+    """Return immutable capabilities keyed by normalized format extension."""
+    return _FORMAT_CAPABILITIES
+
+
+def _resolve_template(
+    preset: str | Template,
+    color_scheme: str | ColorScheme | OklchPalette | None,
+    font_family: str | None = None,
+) -> tuple[Template, ColorScheme]:
+    if isinstance(preset, Template):
+        template = preset
+    else:
+        try:
+            template = PRESETS[preset]
+        except KeyError as error:
+            raise InvalidOptionError(
+                f"Unknown preset {preset!r}. Choose from: {', '.join(PRESETS)}"
+            ) from error
+
+    if font_family is not None:
+        template = replace(template, font_family=font_family)
+    if not template.font_family or not re.fullmatch(r"[A-Za-z0-9 ,'-]+", template.font_family):
+        raise InvalidOptionError(
+            "Font family must contain only letters, numbers, spaces, commas, apostrophes, or hyphens."
+        )
+    if (
+        not math.isfinite(template.font_size_pt)
+        or not math.isfinite(template.heading_size_pt)
+        or template.font_size_pt <= 0
+        or template.heading_size_pt <= 0
+    ):
+        raise InvalidOptionError("Font sizes must be positive finite numbers.")
+
+    if isinstance(color_scheme, OklchPalette):
+        colors = color_scheme.to_color_scheme()
+    elif isinstance(color_scheme, ColorScheme):
+        colors = color_scheme
+    else:
+        scheme_name = color_scheme or template.color_scheme
+        try:
+            colors = COLOR_SCHEMES[scheme_name]
+        except KeyError as error:
+            raise InvalidOptionError(
+                f"Unknown color scheme {scheme_name!r}. Choose from: {', '.join(COLOR_SCHEMES)}"
+            ) from error
+    for color in (colors.text, colors.heading, colors.accent, colors.background):
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise InvalidOptionError(
+                "Color values must be six-digit hexadecimal colors, such as #17365d."
+            )
+    return template, colors
+
+
+def _normalize_suffix(format_name: str) -> str:
+    suffix = format_name.lower()
+    if not suffix:
+        return ""
+    return suffix if suffix.startswith(".") else f".{suffix}"
+
+
+def _check_input_size(size: int, suffix: str, limits: ResourceLimits | None) -> None:
+    if limits and limits.max_input_bytes is not None and size > limits.max_input_bytes:
+        raise ResourceLimitError(
+            f"{suffix.upper()} input exceeds configured max_input_bytes "
+            f"({limits.max_input_bytes})."
+        )
+
+
+def _check_text_size(size: int, suffix: str, limits: ResourceLimits | None) -> None:
+    if limits and limits.max_text_chars is not None and size > limits.max_text_chars:
+        raise ResourceLimitError(
+            f"{suffix.upper()} input extracts more than the configured "
+            f"max_text_chars ({limits.max_text_chars})."
+        )
+
+
 def _check_zip_directory_limits(source: Path | BinaryIO, suffix: str) -> None:
     if isinstance(source, Path):
         with source.open("rb") as stream:
@@ -178,6 +255,7 @@ def _check_zip_directory_stream(stream: BinaryIO, suffix: str) -> None:
         tail_size = min(file_size, 22 + 0xFFFF)
         stream.seek(file_size - tail_size)
         tail = stream.read(tail_size)
+        # Match ZipFile's fast path for a footer without a comment.
         end_relative = (
             len(tail) - 22
             if len(tail) >= 22 and tail[-22:-18] == b"PK\x05\x06" and tail[-2:] == b"\0\0"
@@ -282,86 +360,11 @@ def _check_zip_directory_stream(stream: BinaryIO, suffix: str) -> None:
     except (DocumentParseError, ResourceLimitError):
         raise
     except (OSError, OverflowError, ValueError) as error:
-        raise DocumentParseError(f"Could not read {format_name} document: {error}") from error
+        raise DocumentParseError(
+            f"Could not read {format_name} document: {error}"
+        ) from error
     finally:
         stream.seek(position)
-
-
-def get_format_capabilities() -> Mapping[str, FormatCapability]:
-    """Return immutable capabilities keyed by normalized format extension."""
-    return _FORMAT_CAPABILITIES
-
-
-def _resolve_template(
-    preset: str | Template,
-    color_scheme: str | ColorScheme | OklchPalette | None,
-    font_family: str | None = None,
-) -> tuple[Template, ColorScheme]:
-    if isinstance(preset, Template):
-        template = preset
-    else:
-        try:
-            template = PRESETS[preset]
-        except KeyError as error:
-            raise InvalidOptionError(
-                f"Unknown preset {preset!r}. Choose from: {', '.join(PRESETS)}"
-            ) from error
-
-    if font_family is not None:
-        template = replace(template, font_family=font_family)
-    if not template.font_family or not re.fullmatch(r"[A-Za-z0-9 ,'-]+", template.font_family):
-        raise InvalidOptionError(
-            "Font family must contain only letters, numbers, spaces, commas, apostrophes, or hyphens."
-        )
-    if (
-        not math.isfinite(template.font_size_pt)
-        or not math.isfinite(template.heading_size_pt)
-        or template.font_size_pt <= 0
-        or template.heading_size_pt <= 0
-    ):
-        raise InvalidOptionError("Font sizes must be positive finite numbers.")
-
-    if isinstance(color_scheme, OklchPalette):
-        colors = color_scheme.to_color_scheme()
-    elif isinstance(color_scheme, ColorScheme):
-        colors = color_scheme
-    else:
-        scheme_name = color_scheme or template.color_scheme
-        try:
-            colors = COLOR_SCHEMES[scheme_name]
-        except KeyError as error:
-            raise InvalidOptionError(
-                f"Unknown color scheme {scheme_name!r}. Choose from: {', '.join(COLOR_SCHEMES)}"
-            ) from error
-    for color in (colors.text, colors.heading, colors.accent, colors.background):
-        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-            raise InvalidOptionError(
-                "Color values must be six-digit hexadecimal colors, such as #17365d."
-            )
-    return template, colors
-
-
-def _normalize_suffix(format_name: str) -> str:
-    suffix = format_name.lower()
-    if not suffix:
-        return ""
-    return suffix if suffix.startswith(".") else f".{suffix}"
-
-
-def _check_input_size(size: int, suffix: str, limits: ResourceLimits | None) -> None:
-    if limits and limits.max_input_bytes is not None and size > limits.max_input_bytes:
-        raise ResourceLimitError(
-            f"{suffix.upper()} input exceeds configured max_input_bytes "
-            f"({limits.max_input_bytes})."
-        )
-
-
-def _check_text_size(size: int, suffix: str, limits: ResourceLimits | None) -> None:
-    if limits and limits.max_text_chars is not None and size > limits.max_text_chars:
-        raise ResourceLimitError(
-            f"{suffix.upper()} input extracts more than the configured "
-            f"max_text_chars ({limits.max_text_chars})."
-        )
 
 
 def _check_decompressed_xml_parts(

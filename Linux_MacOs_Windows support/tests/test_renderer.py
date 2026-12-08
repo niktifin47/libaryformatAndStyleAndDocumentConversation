@@ -664,6 +664,74 @@ def test_total_decompressed_limit_counts_all_zip_entries(suffix: str):
         )
 
 
+@pytest.mark.parametrize("suffix", [".docx", ".odt"])
+def test_zip_entry_count_and_central_directory_limits_apply(suffix: str):
+    from zipfile import ZipFile
+
+    if suffix == ".docx":
+        source = format_content("bounded", ".md", ".docx")
+    else:
+        from odf.opendocument import OpenDocumentText
+        from odf.text import P
+
+        source_stream = BytesIO()
+        document = OpenDocumentText()
+        paragraph = P()
+        paragraph.addText("bounded")
+        document.text.addElement(paragraph)
+        document.save(source_stream)
+        source = source_stream.getvalue()
+
+    def archive_with_entry_count(entry_count: int) -> bytes:
+        result = BytesIO()
+        with ZipFile(BytesIO(source)) as original, ZipFile(result, "w") as archive:
+            for info in original.infolist():
+                archive.writestr(info, original.read(info.filename))
+            for index in range(entry_count - len(original.infolist())):
+                archive.writestr(f"custom/{index}.bin", b"")
+        return result.getvalue()
+
+    assert "bounded" in format_content(
+        archive_with_entry_count(10_000), suffix, ".md"
+    )
+    oversized_count = bytearray(archive_with_entry_count(10_001))
+    with pytest.raises(ResourceLimitError, match="maximum entry count"):
+        format_content(bytes(oversized_count), suffix, ".md")
+    oversized_count[-14:-10] = b"\x01\x00\x01\x00"
+    with pytest.raises(ResourceLimitError, match="maximum entry count"):
+        format_content(bytes(oversized_count), suffix, ".md")
+
+    oversized_directory = bytearray(source)
+    end_record = oversized_directory.rfind(b"PK\x05\x06")
+    assert end_record >= 0
+    oversized_directory[end_record + 12 : end_record + 16] = (
+        16 * 1024 * 1024 + 1
+    ).to_bytes(4, "little")
+    with pytest.raises(ResourceLimitError, match="central directory exceeds maximum size"):
+        format_content(bytes(oversized_directory), suffix, ".md")
+
+
+def test_zip_central_directory_accepts_exact_size_limit():
+    from zipfile import ZipFile, ZipInfo
+
+    source = format_content("bounded", ".md", ".docx")
+    result = BytesIO()
+    remaining = 16 * 1024 * 1024 - int.from_bytes(source[-10:-6], "little")
+    with ZipFile(BytesIO(source)) as original, ZipFile(result, "w") as archive:
+        for info in original.infolist():
+            archive.writestr(info, original.read(info.filename))
+        for index in range((remaining + 65_535) // 65_536):
+            info = ZipInfo(f"custom/{index:04}.bin")
+            record_size = min(65_536, remaining)
+            info.comment = b"x" * (record_size - 46 - len(info.filename))
+            archive.writestr(info, b"")
+            remaining -= record_size
+
+    data = result.getvalue()
+    assert int.from_bytes(data[-10:-6], "little") == 16 * 1024 * 1024
+    assert format_content(data, ".docx", ".md") == "bounded\n"
+
+
 def test_resource_limits_reject_pdf_page_count():
     one_page_pdf = format_content("Single page", ".md", ".pdf")
     assert "Single page" in format_content(
