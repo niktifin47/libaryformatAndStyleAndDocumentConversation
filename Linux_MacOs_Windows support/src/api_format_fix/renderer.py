@@ -1278,7 +1278,8 @@ def format_file(
         document = remove_suspicious_characters(document)
     template, colors = _resolve_template(preset, color_scheme, font_family)
     if suffix in {".md", ".cv"}:
-        rendered = _render_markdown(document, escape_markup=source.suffix.lower() not in {".md", ".cv"})
+        input_suffix = source.suffix.lower() if input_format is None else _normalize_suffix(input_format)
+        rendered = _render_markdown(document, escape_markup=input_suffix not in {".md", ".cv"})
         destination.write_text(rendered, encoding="utf-8")
     elif suffix == ".html":
         rendered = render_document(document, suffix, template, colors)

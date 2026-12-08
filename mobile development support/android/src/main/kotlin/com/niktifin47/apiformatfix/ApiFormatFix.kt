@@ -73,8 +73,10 @@ class ResourceLimitException(message: String) : IllegalArgumentException(message
 class DocumentParseException(message: String, cause: Throwable? = null) :
     IllegalArgumentException(message, cause)
 
+/** The requested input or output format is not supported on Android. */
 class UnsupportedFormatException(message: String) : IllegalArgumentException(message)
 
+/** A preset, color scheme, style value, or resource limit is invalid. */
 class InvalidOptionException(message: String) : IllegalArgumentException(message)
 
 /** An invisible or control character found in one extracted text block. */

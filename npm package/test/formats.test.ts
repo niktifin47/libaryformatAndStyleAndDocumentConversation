@@ -219,6 +219,11 @@ test("Non-Markdown input escapes markup punctuation in Markdown output", async (
     await writeFile(inputPath, source);
     await formatFile(inputPath, outputPath);
     assert.equal(await readFile(outputPath, "utf8"), expected);
+
+    const uploadPath = join(directory, "upload.md");
+    await writeFile(uploadPath, source);
+    await formatFile(uploadPath, outputPath, { inputFormat: ".docx" });
+    assert.equal(await readFile(outputPath, "utf8"), expected);
   });
 });
 
