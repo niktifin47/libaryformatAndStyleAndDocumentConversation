@@ -1,7 +1,14 @@
 __version__ = "0.2.0"
 
 from .color import OklchColor, OklchPalette
-from .errors import DocumentParseError, ResourceLimitError
+from .errors import (
+    ApiFormatFixError,
+    DocumentParseError,
+    InvalidOptionError,
+    MissingDependencyError,
+    ResourceLimitError,
+    UnsupportedFormatError,
+)
 from .models import (
     COLOR_SCHEMES,
     FONT_FAMILIES,
@@ -35,17 +42,21 @@ __all__ = [
     "PRESETS",
     "SUPPORTED_INPUT_FORMATS",
     "SUPPORTED_OUTPUT_FORMATS",
+    "ApiFormatFixError",
     "ColorScheme",
     "Document",
     "DocumentBlock",
     "DocumentParseError",
     "FormatCapability",
     "HiddenCharacterFinding",
+    "InvalidOptionError",
+    "MissingDependencyError",
     "OklchColor",
     "OklchPalette",
     "ResourceLimitError",
     "ResourceLimits",
     "Template",
+    "UnsupportedFormatError",
     "__version__",
     "format_content",
     "format_file",

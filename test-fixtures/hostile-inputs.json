@@ -1,0 +1,14 @@
+{
+  "maxZipCompressionRatio": 900,
+  "compressionPayloadRepeat": 500000,
+  "maxXmlNestingDepth": 256,
+  "xmlNestingDepth": 257,
+  "maxHtmlNestingDepth": 512,
+  "htmlNestingDepth": 513,
+  "maxRtfGroupDepth": 256,
+  "rtfGroupDepth": 257,
+  "maxRtfControlWordLength": 32,
+  "overlongRtfControlWord": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pdfStressPageCount": 100,
+  "pdfStressTextCharsPerPage": 2048
+}

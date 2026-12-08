@@ -13,6 +13,7 @@ export type {
   Document,
   DocumentBlock,
   FormatCapability,
+  PdfFontFiles,
   ResourceLimits,
   Template,
 } from "./models.ts";

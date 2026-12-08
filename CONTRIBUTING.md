@@ -33,7 +33,10 @@ PRs before merging, including verifying new action pins and their release tags.
 
 ## Changelog and package versions
 
-For a coordinated version bump, update `CHANGELOG.md`, the Python
+The latest non-`Unreleased` release heading in `CHANGELOG.md` is the canonical
+release version. Package metadata mirrors it and is checked in CI, so update
+all mirrors in the same version-bump change. For a coordinated version bump,
+update the changelog heading, the Python
 `api_format_fix.__version__`, `npm package/package.json`, and both the top-level
 and root-package versions in `npm package/package-lock.json` together.
 Add the new release heading above older releases as `## X.Y.Z` or

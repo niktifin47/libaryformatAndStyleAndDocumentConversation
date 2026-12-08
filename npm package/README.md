@@ -2,7 +2,7 @@
 
 Extract text from common document formats and restyle it with reusable presets, in Node.js. This is the native TypeScript port of the [Python library](https://github.com/niktifin47/document-format-toolkit#readme); it has no Python dependency.
 
-It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF, and writes Markdown, CV, HTML, DOCX, or PDF. Conversion extracts **text and headings/lists only**; original page layout, images, tables, and advanced formatting are not preserved.
+It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF, and writes Markdown, CV, HTML, DOCX, or PDF. Conversion extracts **text and headings/lists only**; DOCX table cell text is emitted in row order as separate paragraphs, while images and their alt text are omitted and original page layout, table layout, and advanced formatting are not preserved.
 
 ## Install
 
@@ -69,6 +69,7 @@ Options for `formatFile` and `formatContent`:
 | `fontFamily` | One of `FONT_FAMILIES`, or any name made of letters, digits, spaces, commas, apostrophes, and hyphens. |
 | `removeHiddenCharacters` | Remove invisible/control characters from extracted text. Off by default. |
 | `resourceLimits` | See [Safety limits](#safety-limits). |
+| `pdfFonts` | Optional regular and bold TTF/OTF file paths to embed in PDF output. |
 
 ```ts
 const pdf = await formatContent(bytes, ".docx", ".pdf", {
@@ -84,7 +85,18 @@ const pdf = await formatContent(bytes, ".docx", ".pdf", {
 | `formal` | Times New Roman | 11 pt | `navy` |
 | `friendly` | Arial | 11 pt | `teal` |
 
-Built-in color schemes are `navy`, `teal`, and 100 generated palettes, `spectrum-001` through `spectrum-100`, identical to the Python package. The library does not bundle font files; font availability depends on the machine opening the output. PDF output uses PDF's built-in Helvetica or Times fonts, so other font names are not embedded, and characters outside Windows-1252 (such as Cyrillic, CJK, and emoji) are written as `?`.
+Built-in color schemes are `navy`, `teal`, and 100 generated palettes, `spectrum-001` through `spectrum-100`, identical to the Python package. The library does not bundle font files. By default, PDF output uses PDF's built-in Helvetica or Times fonts and replaces characters outside Windows-1252 with `?`. To embed a Unicode-capable font and preserve characters it supports, pass font file paths:
+
+```ts
+const pdf = await formatContent(text, ".md", ".pdf", {
+  pdfFonts: {
+    regular: "/path/to/NotoSans-Regular.ttf",
+    bold: "/path/to/NotoSans-Bold.ttf",
+  },
+});
+```
+
+`pdfFonts.regular` is required when the option is used; `bold` is optional and defaults to the regular file. The font files are embedded in the PDF, so recipients do not need them installed. Choose fonts that contain every glyph used in the document. Font files are not included with this package, and PDF output does not perform complex-script shaping. RTL text remains in logical Unicode order in text, HTML, and DOCX output.
 
 ### OKLCH palettes
 
@@ -117,11 +129,13 @@ continues to accept named schemes only.
 
 ### Errors
 
-All library errors extend `ApiFormatFixError`: `DocumentParseError` (malformed or encrypted input), `ResourceLimitError`, `UnsupportedFormatError`, `InvalidOptionError`, and `MissingDependencyError`. Passing the wrong input type throws a `TypeError`.
+All library errors extend `ApiFormatFixError`: `DocumentParseError` (malformed or encrypted input), `ResourceLimitError`, `UnsupportedFormatError`, `InvalidOptionError`, and `MissingDependencyError`. Passing the wrong input type throws a `TypeError`. See the repository's [cross-platform error mapping](../README.md#errors) for the matching Python and Kotlin exception types.
 
 ## Safety limits
 
 Document input is untrusted. Text is escaped before it is written to HTML, DOCX XML, or PDF, and extracted text is scanned for invisible characters (bidirectional controls, zero-width characters, unusual whitespace). Findings are emitted as a Node.js `HiddenCharacterWarning` and returned by `inspectFile`/`inspectDocument`; text is only changed when you pass `removeHiddenCharacters`.
+
+When converting non-Markdown input to Markdown, markup punctuation in text blocks is backslash-escaped. Markdown and CV input retain their existing markup.
 
 ```ts
 await formatFile("input.pdf", "output.html", {
@@ -129,7 +143,7 @@ await formatFile("input.pdf", "output.html", {
 });
 ```
 
-All limits are unset by default. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, `maxDecompressedBytes` bounds each XML part read independently (`word/document.xml`, `word/styles.xml`, and `word/numbering.xml` in DOCX, or `content.xml` in ODT), and `maxTotalDecompressedBytes` bounds the declared decompressed size of all ZIP entries in a DOCX or ODT archive. Independently of those limits, XML nested deeper than 256 levels (DOCX/ODT) and HTML nested deeper than 512 elements are rejected with a `DocumentParseError`, because deeper documents make the parsers quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, so isolate processing of hostile files with process-level limits. The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
+All configurable limits are unset by default. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, `maxDecompressedBytes` bounds each XML part read independently (`word/document.xml`, `word/styles.xml`, and `word/numbering.xml` in DOCX, or `content.xml` in ODT), and `maxTotalDecompressedBytes` bounds the declared decompressed size of all ZIP entries in a DOCX or ODT archive. ZIP archives with more than 10,000 entries, a central directory larger than 16 MiB, or any entry compressed at a ratio above 900:1 are rejected with `ResourceLimitError`. XML nested deeper than 256 levels (DOCX/ODT), HTML nested deeper than 512 elements, and RTF nested deeper than 256 groups or with control words longer than 32 characters are rejected. Deeper markup can make parser work quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, and page/text limits are checked only after the PDF parser opens the file. Isolate processing of hostile PDFs with OS-level process limits; see [the security notes](../docs/SECURITY.md). The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
 
 ## Differences from the Python package
 
@@ -138,7 +152,7 @@ The formats, presets, palettes, safety scan, and error behavior match the Python
 - The API is asynchronous and uses `camelCase` names and an options object.
 - DOCX and ODT are read and DOCX is written without extra packages; only PDF needs optional packages (`pdfkit` to write, `pdfjs-dist` to read).
 - HTML is tokenized by `htmlparser2`, so `<br>` is always a single line break and malformed nesting follows HTML5 implied-close rules.
-- RTF `\par` separates paragraphs (Python merges consecutive paragraphs), and RTF code pages that Node's `TextDecoder` does not know (for example 437 and 850) fall back to Windows-1252.
+- RTF `\par` behavior merges consecutive paragraphs as in Python. Unknown declared code pages fall back to Windows-1252.
 - DOCX numbering definitions preserve ordered versus bulleted list type; separate numbering instances are represented in HTML, DOCX, and PDF output and by explicit numeric markers in Markdown. Nested list levels are flattened. Text inside DOCX tables is extracted as separate paragraphs, and separate ordered lists in DOCX output retain their start value (defaulting to 1).
 - Characters XML or the built-in PDF fonts cannot represent are replaced (`U+FFFD` in DOCX, `?` in PDF).
 - `maxDecompressedBytes` is an additional limit.

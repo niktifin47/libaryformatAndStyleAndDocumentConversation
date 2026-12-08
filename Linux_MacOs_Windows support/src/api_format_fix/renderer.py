@@ -9,11 +9,18 @@ from io import BytesIO
 from pathlib import Path
 from types import MappingProxyType
 from typing import BinaryIO
+from xml.parsers import expat
 from xml.sax.saxutils import escape
 from zipfile import BadZipFile, ZipFile
 
 from .color import OklchPalette
-from .errors import DocumentParseError, ResourceLimitError
+from .errors import (
+    DocumentParseError,
+    InvalidOptionError,
+    MissingDependencyError,
+    ResourceLimitError,
+    UnsupportedFormatError,
+)
 from .models import (
     COLOR_SCHEMES,
     PRESETS,
@@ -59,6 +66,225 @@ SUPPORTED_OUTPUT_FORMATS = frozenset(
 _SUPPORTED_INPUTS = SUPPORTED_INPUT_FORMATS
 _SUPPORTED_OUTPUTS = SUPPORTED_OUTPUT_FORMATS
 _MAX_ODT_SPACES_PER_ELEMENT = 1000
+_MAX_ZIP_ENTRIES = 10_000
+_MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024
+_MAX_ZIP_COMPRESSION_RATIO = 900
+_MAX_XML_DEPTH = 256
+
+
+class _XmlDepthExceeded(Exception):
+    pass
+
+
+def _check_xml_depth(part: BinaryIO, suffix: str, name: str) -> None:
+    format_name = suffix.removeprefix(".").upper()
+    depth = 0
+    parser = expat.ParserCreate()
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+
+    def start_element(_name: str, _attributes: dict[str, str]) -> None:
+        nonlocal depth
+        depth += 1
+        if depth > _MAX_XML_DEPTH:
+            raise _XmlDepthExceeded
+
+    def end_element(_name: str) -> None:
+        nonlocal depth
+        depth -= 1
+
+    parser.StartElementHandler = start_element
+    parser.EndElementHandler = end_element
+
+    def reject_doctype(*_args: object) -> None:
+        raise DocumentParseError(
+            f"Could not read {format_name} document: XML DTDs are not supported."
+        )
+
+    parser.StartDoctypeDeclHandler = reject_doctype
+    try:
+        while chunk := part.read(64 * 1024):
+            parser.Parse(chunk, False)
+        parser.Parse(b"", True)
+    except _XmlDepthExceeded as error:
+        raise DocumentParseError(
+            f"Could not read {format_name} document: XML nesting is deeper than "
+            f"{_MAX_XML_DEPTH} levels."
+        ) from error
+    except expat.ExpatError as error:
+        raise DocumentParseError(
+            f"Could not read {format_name} document: {error}"
+        ) from error
+
+
+def _check_rtf_complexity(data: bytes) -> None:
+    max_group_depth = 256
+    max_control_word_length = 32
+    depth = 0
+    index = 0
+    while index < len(data):
+        byte = data[index]
+        if byte == 0x5C:
+            index += 1
+            if index >= len(data):
+                break
+            if 0x41 <= data[index] <= 0x5A or 0x61 <= data[index] <= 0x7A:
+                word_start = index
+                while index < len(data) and (
+                    0x41 <= data[index] <= 0x5A or 0x61 <= data[index] <= 0x7A
+                ):
+                    index += 1
+                if index - word_start > max_control_word_length:
+                    raise ResourceLimitError(
+                        "RTF control word exceeds the maximum supported length "
+                        f"({max_control_word_length} characters)."
+                    )
+                if index < len(data) and data[index] == 0x2D:
+                    index += 1
+                while index < len(data) and 0x30 <= data[index] <= 0x39:
+                    index += 1
+                if index < len(data) and data[index] == 0x20:
+                    index += 1
+            elif data[index] == 0x27:
+                index = min(index + 3, len(data))
+            else:
+                index += 1
+            continue
+        if byte == 0x7B:
+            depth += 1
+            if depth > max_group_depth:
+                raise ResourceLimitError(
+                    f"RTF group nesting exceeds the maximum supported depth "
+                    f"({max_group_depth})."
+                )
+        elif byte == 0x7D and depth:
+            depth -= 1
+        index += 1
+
+
+def _check_zip_directory_limits(source: Path | BinaryIO, suffix: str) -> None:
+    if isinstance(source, Path):
+        with source.open("rb") as stream:
+            _check_zip_directory_stream(stream, suffix)
+    else:
+        _check_zip_directory_stream(source, suffix)
+
+
+def _check_zip_directory_stream(stream: BinaryIO, suffix: str) -> None:
+    format_name = suffix.removeprefix(".").upper()
+    position = stream.tell()
+    try:
+        stream.seek(0, 2)
+        file_size = stream.tell()
+        tail_size = min(file_size, 22 + 0xFFFF)
+        stream.seek(file_size - tail_size)
+        tail = stream.read(tail_size)
+        end_relative = (
+            len(tail) - 22
+            if len(tail) >= 22 and tail[-22:-18] == b"PK\x05\x06" and tail[-2:] == b"\0\0"
+            else tail.rfind(b"PK\x05\x06")
+        )
+        if end_relative < 0 or end_relative + 22 > len(tail):
+            raise DocumentParseError(f"Could not read {format_name} document: missing ZIP end record.")
+
+        end_offset = file_size - tail_size + end_relative
+        end_record = tail[end_relative : end_relative + 22]
+        entries = int.from_bytes(end_record[10:12], "little")
+        directory_size = int.from_bytes(end_record[12:16], "little")
+        directory_end = end_offset
+
+        if end_offset >= 20:
+            stream.seek(end_offset - 20)
+            locator = stream.read(20)
+        else:
+            locator = b""
+        if locator[:4] == b"PK\x06\x07":
+            locator_offset = end_offset - 20
+            zip64_offset = int.from_bytes(locator[8:16], "little")
+            candidates = {zip64_offset, locator_offset - 56}
+            zip64_position = None
+            for candidate in candidates:
+                if candidate < 0 or candidate + 56 > locator_offset:
+                    continue
+                stream.seek(candidate)
+                header = stream.read(56)
+                if header[:4] != b"PK\x06\x06":
+                    continue
+                record_size = int.from_bytes(header[4:12], "little")
+                if record_size >= 44 and candidate + 12 + record_size == locator_offset:
+                    if zip64_position is not None:
+                        raise DocumentParseError(
+                            f"Could not read {format_name} document: ambiguous ZIP64 end record."
+                        )
+                    zip64_position = candidate
+                    entries = int.from_bytes(header[32:40], "little")
+                    directory_size = int.from_bytes(header[40:48], "little")
+            if zip64_position is None:
+                raise DocumentParseError(
+                    f"Could not read {format_name} document: malformed ZIP64 end record."
+                )
+            directory_end = zip64_position
+
+        if entries > _MAX_ZIP_ENTRIES:
+            raise ResourceLimitError(
+                f"{format_name} ZIP exceeds maximum entry count ({_MAX_ZIP_ENTRIES})."
+            )
+        if directory_size > _MAX_ZIP_CENTRAL_DIRECTORY_BYTES:
+            raise ResourceLimitError(
+                f"{format_name} ZIP central directory exceeds maximum size "
+                f"({_MAX_ZIP_CENTRAL_DIRECTORY_BYTES} bytes)."
+            )
+        directory_start = directory_end - directory_size
+        if directory_start < 0:
+            raise DocumentParseError(
+                f"Could not read {format_name} document: malformed ZIP central directory."
+            )
+        stream.seek(directory_start)
+        directory = stream.read(directory_size)
+        if len(directory) != directory_size:
+            raise DocumentParseError(
+                f"Could not read {format_name} document: truncated ZIP central directory."
+            )
+
+        offset = 0
+        actual_entries = 0
+        while offset < len(directory):
+            if directory[offset : offset + 4] == b"PK\x05\x05":
+                if offset + 6 > len(directory):
+                    break
+                signature_size = int.from_bytes(directory[offset + 4 : offset + 6], "little")
+                if offset + 6 + signature_size == len(directory):
+                    offset = len(directory)
+                    break
+            if (
+                offset + 46 > len(directory)
+                or directory[offset : offset + 4] != b"PK\x01\x02"
+            ):
+                raise DocumentParseError(
+                    f"Could not read {format_name} document: malformed ZIP central directory."
+                )
+            name_size = int.from_bytes(directory[offset + 28 : offset + 30], "little")
+            extra_size = int.from_bytes(directory[offset + 30 : offset + 32], "little")
+            comment_size = int.from_bytes(directory[offset + 32 : offset + 34], "little")
+            offset += 46 + name_size + extra_size + comment_size
+            if offset > len(directory):
+                raise DocumentParseError(
+                    f"Could not read {format_name} document: truncated ZIP central directory."
+                )
+            actual_entries += 1
+            if actual_entries > _MAX_ZIP_ENTRIES:
+                raise ResourceLimitError(
+                    f"{format_name} ZIP exceeds maximum entry count ({_MAX_ZIP_ENTRIES})."
+                )
+        if offset != len(directory) or actual_entries != entries:
+            raise DocumentParseError(
+                f"Could not read {format_name} document: inconsistent ZIP central directory."
+            )
+    except (DocumentParseError, ResourceLimitError):
+        raise
+    except (OSError, OverflowError, ValueError) as error:
+        raise DocumentParseError(f"Could not read {format_name} document: {error}") from error
+    finally:
+        stream.seek(position)
 
 
 def get_format_capabilities() -> Mapping[str, FormatCapability]:
@@ -77,14 +303,14 @@ def _resolve_template(
         try:
             template = PRESETS[preset]
         except KeyError as error:
-            raise ValueError(
+            raise InvalidOptionError(
                 f"Unknown preset {preset!r}. Choose from: {', '.join(PRESETS)}"
             ) from error
 
     if font_family is not None:
         template = replace(template, font_family=font_family)
     if not template.font_family or not re.fullmatch(r"[A-Za-z0-9 ,'-]+", template.font_family):
-        raise ValueError(
+        raise InvalidOptionError(
             "Font family must contain only letters, numbers, spaces, commas, apostrophes, or hyphens."
         )
     if (
@@ -93,7 +319,7 @@ def _resolve_template(
         or template.font_size_pt <= 0
         or template.heading_size_pt <= 0
     ):
-        raise ValueError("Font sizes must be positive finite numbers.")
+        raise InvalidOptionError("Font sizes must be positive finite numbers.")
 
     if isinstance(color_scheme, OklchPalette):
         colors = color_scheme.to_color_scheme()
@@ -104,12 +330,14 @@ def _resolve_template(
         try:
             colors = COLOR_SCHEMES[scheme_name]
         except KeyError as error:
-            raise ValueError(
+            raise InvalidOptionError(
                 f"Unknown color scheme {scheme_name!r}. Choose from: {', '.join(COLOR_SCHEMES)}"
             ) from error
     for color in (colors.text, colors.heading, colors.accent, colors.background):
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-            raise ValueError("Color values must be six-digit hexadecimal colors, such as #17365d.")
+            raise InvalidOptionError(
+                "Color values must be six-digit hexadecimal colors, such as #17365d."
+            )
     return template, colors
 
 
@@ -141,12 +369,31 @@ def _check_decompressed_xml_parts(
 ) -> None:
     part_limit = limits.max_decompressed_bytes if limits else None
     total_limit = limits.max_total_decompressed_bytes if limits else None
-    if part_limit is None and total_limit is None:
-        return
 
     try:
         with ZipFile(source) as archive:
             entries = archive.infolist()
+            for info in entries:
+                if info.file_size and (
+                    info.compress_size == 0
+                    or info.file_size > info.compress_size * _MAX_ZIP_COMPRESSION_RATIO
+                ):
+                    raise ResourceLimitError(
+                        f"{suffix.upper()} part {info.filename} exceeds the maximum "
+                        f"ZIP compression ratio ({_MAX_ZIP_COMPRESSION_RATIO}:1)."
+                    )
+
+            if part_limit is None and total_limit is None:
+                xml_parts = (
+                    info
+                    for info in entries
+                    if info.filename.lower().endswith((".xml", ".rels"))
+                )
+                for info in xml_parts:
+                    with archive.open(info) as part:
+                        _check_xml_depth(part, suffix, info.filename)
+                return
+
             if total_limit is not None:
                 declared_total = 0
                 for info in entries:
@@ -168,6 +415,9 @@ def _check_decompressed_xml_parts(
                         f"{suffix.upper()} part {info.filename} exceeds configured "
                         f"max_decompressed_bytes ({current_part_limit})."
                     )
+                if is_xml_part:
+                    with archive.open(info) as part:
+                        _check_xml_depth(part, suffix, info.filename)
                 if (
                     total_limit is not None
                     and info.file_size > total_limit - actual_total
@@ -210,8 +460,9 @@ def _check_decompressed_xml_parts(
     except ResourceLimitError:
         raise
     except (BadZipFile, EOFError, NotImplementedError, RuntimeError, zlib.error) as error:
+        format_name = suffix.removeprefix(".").upper()
         raise DocumentParseError(
-            f"Could not read {suffix.upper()} document: {error}"
+            f"Could not read {format_name} document: {error}"
         ) from error
 
 
@@ -270,13 +521,17 @@ def _load_binary_document(
             from docx import Document as WordDocument
             from docx.opc.exceptions import PackageNotFoundError
             from docx.oxml.ns import qn
+            from docx.table import Table
+            from docx.text.paragraph import Paragraph
             from lxml.etree import XMLSyntaxError
         except ImportError as error:
-            raise ImportError(
-                "Reading DOCX requires python-docx. Install it with `pip install python-docx`."
+            raise MissingDependencyError(
+                "Reading DOCX requires python-docx. Install it with `pip install python-docx`.",
+                "python-docx",
             ) from error
 
         try:
+            _check_zip_directory_limits(source, suffix)
             _check_decompressed_xml_parts(source, suffix, limits)
             word_document = WordDocument(source)
         except (BadZipFile, PackageNotFoundError, XMLSyntaxError) as error:
@@ -335,9 +590,18 @@ def _load_binary_document(
                     "list_item" if num_format == "bullet" else "ordered_item",
                     start_value,
                 )
+        def iter_paragraphs():
+            for item in word_document.iter_inner_content():
+                if isinstance(item, Paragraph):
+                    yield item
+                elif isinstance(item, Table):
+                    for row in item.rows:
+                        for cell in row.cells:
+                            yield from cell.paragraphs
+
         blocks = []
         text_size = 0
-        for paragraph in word_document.paragraphs:
+        for paragraph in iter_paragraphs():
             if not paragraph.text.strip():
                 continue
             text_size += len(paragraph.text)
@@ -402,10 +666,12 @@ def _load_binary_document(
         try:
             from striprtf.striprtf import rtf_to_text
         except ImportError as error:
-            raise ImportError(
-                "Reading RTF requires striprtf. Install it with `pip install LFSDC[rtf]`."
+            raise MissingDependencyError(
+                "Reading RTF requires striprtf. Install it with `pip install LFSDC[rtf]`.",
+                "striprtf",
             ) from error
         raw = source.read_bytes() if isinstance(source, Path) else source.read()
+        _check_rtf_complexity(raw)
         codepage_pattern = re.compile(rb"ansicpg(\d+)")
         normalized = bytearray()
         copied = 0
@@ -469,10 +735,12 @@ def _load_binary_document(
             from odf.namespaces import TEXTNS
             from odf.opendocument import load
         except ImportError as error:
-            raise ImportError(
-                "Reading ODT requires odfpy. Install it with `pip install LFSDC[odt]`."
+            raise MissingDependencyError(
+                "Reading ODT requires odfpy. Install it with `pip install LFSDC[odt]`.",
+                "odfpy",
             ) from error
         try:
+            _check_zip_directory_limits(source, suffix)
             _check_decompressed_xml_parts(source, suffix, limits)
             parser = make_parser()
             parser.setFeature(handler.feature_namespaces, 1)
@@ -532,8 +800,9 @@ def _load_binary_document(
         from pypdf import PdfReader
         from pypdf.errors import PdfReadError
     except ImportError as error:
-        raise ImportError(
-            "Reading PDF requires pypdf. Install it with `pip install pypdf`."
+        raise MissingDependencyError(
+            "Reading PDF requires pypdf. Install it with `pip install pypdf`.",
+            "pypdf",
         ) from error
 
     try:
@@ -569,7 +838,7 @@ def _load_binary_document(
 def _load_document(path: Path, limits: ResourceLimits | None = None) -> Document:
     suffix = path.suffix.lower()
     if suffix not in _SUPPORTED_INPUTS:
-        raise ValueError(f"Unsupported input format {suffix or '(no extension)'!r}.")
+        raise UnsupportedFormatError(f"Unsupported input format {suffix or '(no extension)'!r}.")
 
     try:
         if limits and limits.max_input_bytes is not None:
@@ -666,12 +935,20 @@ def _render_html(document: Document, template: Template, colors: ColorScheme) ->
 """
 
 
-def _render_markdown(document: Document) -> str:
+_MARKDOWN_PUNCTUATION = frozenset(r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""")
+
+
+def _escape_markdown_text(text: str) -> str:
+    return "".join(f"\\{character}" if character in _MARKDOWN_PUNCTUATION else character for character in text)
+
+
+def _render_markdown(document: Document, escape_markup: bool = False) -> str:
     output = []
     list_kind = None
     list_group = None
     ordered_number = 0
     for block in document.blocks:
+        text = _escape_markdown_text(block.text) if escape_markup else block.text
         if block.kind in {"list_item", "ordered_item"}:
             next_list_kind = block.kind
             if list_kind != next_list_kind or list_group != block.list_group:
@@ -682,9 +959,9 @@ def _render_markdown(document: Document) -> str:
                 ordered_number = (block.list_start or 1) - 1
             if block.kind == "ordered_item":
                 ordered_number += 1
-                output.append(f"{ordered_number}. {block.text}")
+                output.append(f"{ordered_number}. {text}")
             else:
-                output.append(f"- {block.text}")
+                output.append(f"- {text}")
             continue
         if list_kind:
             output.append("")
@@ -692,9 +969,9 @@ def _render_markdown(document: Document) -> str:
             list_group = None
         if block.kind.startswith("heading"):
             level = int(block.kind.removeprefix("heading"))
-            output.extend(("#" * level + " " + block.text, ""))
+            output.extend(("#" * level + " " + text, ""))
         else:
-            output.extend((block.text, ""))
+            output.extend((text, ""))
     return "\n".join(output).rstrip() + ("\n" if output else "")
 
 
@@ -731,8 +1008,9 @@ def _render_docx(
         from docx.oxml.ns import qn
         from docx.shared import Inches, Pt, RGBColor
     except ImportError as error:
-        raise ImportError(
-            "Writing DOCX requires python-docx. Install it with `pip install python-docx`."
+        raise MissingDependencyError(
+            "Writing DOCX requires python-docx. Install it with `pip install python-docx`.",
+            "python-docx",
         ) from error
 
     word_document = WordDocument()
@@ -804,8 +1082,9 @@ def _render_pdf(
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
     except ImportError as error:
-        raise ImportError(
-            "Writing PDF requires ReportLab. Install it with `pip install reportlab`."
+        raise MissingDependencyError(
+            "Writing PDF requires ReportLab. Install it with `pip install reportlab`.",
+            "reportlab",
         ) from error
 
     font_name = "Times-Roman" if "times" in template.font_family.lower() else "Helvetica"
@@ -889,7 +1168,7 @@ def render_document(
     """Render a document as text/HTML, or return None for file-based formats."""
     suffix = _normalize_suffix(output_format) or "."
     if suffix not in _SUPPORTED_OUTPUTS:
-        raise ValueError(
+        raise UnsupportedFormatError(
             f"Unsupported output format {suffix!r}. Choose from: {', '.join(sorted(_SUPPORTED_OUTPUTS))}"
         )
 
@@ -915,9 +1194,11 @@ def format_content(
     input_suffix = _normalize_suffix(input_format)
     output_suffix = _normalize_suffix(output_format)
     if input_suffix not in _SUPPORTED_INPUTS:
-        raise ValueError(f"Unsupported input format {input_suffix or '(no extension)'!r}.")
+        raise UnsupportedFormatError(
+            f"Unsupported input format {input_suffix or '(no extension)'!r}."
+        )
     if output_suffix not in _SUPPORTED_OUTPUTS:
-        raise ValueError(
+        raise UnsupportedFormatError(
             f"Unsupported output format {output_suffix or '(no extension)'!r}. "
             f"Choose from: {', '.join(sorted(_SUPPORTED_OUTPUTS))}"
         )
@@ -941,7 +1222,7 @@ def format_content(
         document = remove_suspicious_characters(document)
     template, colors = _resolve_template(preset, color_scheme, font_family)
     if output_suffix in {".md", ".cv"}:
-        return _render_markdown(document)
+        return _render_markdown(document, escape_markup=input_suffix not in {".md", ".cv"})
     if output_suffix == ".html":
         return _render_html(document, template, colors)
 
@@ -967,14 +1248,19 @@ def format_file(
     destination = Path(output_path)
     suffix = _normalize_suffix(destination.suffix)
     if suffix not in _SUPPORTED_OUTPUTS:
-        raise ValueError(f"Unsupported output format {suffix or '(no extension)'!r}.")
+        raise UnsupportedFormatError(
+            f"Unsupported output format {suffix or '(no extension)'!r}."
+        )
 
     document = _load_document(source, resource_limits)
     warn_if_suspicious(document)
     if remove_hidden_characters:
         document = remove_suspicious_characters(document)
     template, colors = _resolve_template(preset, color_scheme, font_family)
-    if suffix in {".md", ".cv", ".html"}:
+    if suffix in {".md", ".cv"}:
+        rendered = _render_markdown(document, escape_markup=source.suffix.lower() not in {".md", ".cv"})
+        destination.write_text(rendered, encoding="utf-8")
+    elif suffix == ".html":
         rendered = render_document(document, suffix, template, colors)
         destination.write_text(rendered or "", encoding="utf-8")
     elif suffix == ".docx":

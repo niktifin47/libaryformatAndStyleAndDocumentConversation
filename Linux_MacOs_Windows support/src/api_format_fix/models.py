@@ -3,6 +3,8 @@ from colorsys import hls_to_rgb
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from .errors import InvalidOptionError
+
 
 @dataclass(frozen=True)
 class ColorScheme:
@@ -42,7 +44,7 @@ class ResourceLimits:
             if value is not None and (
                 isinstance(value, bool) or not isinstance(value, int) or value <= 0
             ):
-                raise ValueError(f"{name} must be a positive integer or None.")
+                raise InvalidOptionError(f"{name} must be a positive integer when set.")
 
 
 @dataclass(frozen=True)

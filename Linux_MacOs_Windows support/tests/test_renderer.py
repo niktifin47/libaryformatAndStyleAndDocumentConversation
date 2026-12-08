@@ -1,8 +1,11 @@
 import builtins
+import json
 import os
+import random
 import subprocess
 import sys
 import textwrap
+import time
 from io import BytesIO
 from pathlib import Path
 
@@ -13,12 +16,16 @@ from api_format_fix import (
     FONT_FAMILIES,
     SUPPORTED_INPUT_FORMATS,
     SUPPORTED_OUTPUT_FORMATS,
+    ApiFormatFixError,
     ColorScheme,
     DocumentParseError,
     FormatCapability,
+    InvalidOptionError,
+    MissingDependencyError,
     ResourceLimitError,
     ResourceLimits,
     Template,
+    UnsupportedFormatError,
     format_content,
     format_file,
     get_format_capabilities,
@@ -26,6 +33,16 @@ from api_format_fix import (
     parse_markdown,
     remove_suspicious_characters,
 )
+
+
+def _hostile_inputs() -> dict[str, int | str]:
+    path = Path(__file__).resolve().parents[2] / "test-fixtures" / "hostile-inputs.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _cross_platform_contract() -> dict[str, object]:
+    path = Path(__file__).resolve().parents[2] / "test-fixtures" / "cross-platform-contract.json"
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_format_capabilities_describe_supported_operations_and_extras():
@@ -49,6 +66,59 @@ def test_format_capabilities_describe_supported_operations_and_extras():
     assert capabilities[".odt"].read_extra == "odt"
     with pytest.raises(TypeError):
         capabilities[".custom"] = FormatCapability(".custom", can_read=True, can_write=True)
+
+
+def test_shared_capabilities_match_cross_platform_contract():
+    contract = _cross_platform_contract()
+    capabilities = get_format_capabilities()
+
+    for expected in contract["sharedCapabilities"]:
+        actual = capabilities[expected["extension"]]
+        assert actual.can_read is expected["canRead"]
+        assert actual.can_write is expected["canWrite"]
+
+
+def test_shared_conversion_fixtures_match_expected_markdown():
+    for case in _cross_platform_contract()["conversions"]:
+        assert format_content(
+            case["input"],
+            case["inputFormat"],
+            case["outputFormat"],
+        ) == case["expected"], case["name"]
+
+
+def test_rtf_cases_match_cross_platform_contract():
+    for case in _cross_platform_contract()["rtfCases"]:
+        assert format_content(case["input"].encode("ascii"), ".rtf", ".md") == case["expected"], (
+            case["name"]
+        )
+
+
+def test_public_errors_have_shared_base_and_preserve_builtin_compatibility():
+    assert issubclass(DocumentParseError, ApiFormatFixError)
+    assert issubclass(DocumentParseError, ValueError)
+    assert issubclass(ResourceLimitError, ApiFormatFixError)
+    assert issubclass(ResourceLimitError, ValueError)
+    assert issubclass(UnsupportedFormatError, ValueError)
+    assert issubclass(InvalidOptionError, ValueError)
+    assert issubclass(MissingDependencyError, ImportError)
+
+
+def test_missing_dependency_error_names_optional_package(monkeypatch):
+    original_import = builtins.__import__
+
+    def import_without_docx(name, *args, **kwargs):
+        if name == "docx":
+            raise ImportError("dependency is unavailable")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_without_docx)
+    with pytest.raises(MissingDependencyError, match="Reading DOCX requires") as error:
+        format_content(b"not a DOCX", ".docx", ".md")
+
+    assert isinstance(error.value, ApiFormatFixError)
+    assert isinstance(error.value, ImportError)
+    assert error.value.package_name == "python-docx"
 
 
 def test_builtin_fonts_and_palettes_can_be_selected():
@@ -95,7 +165,7 @@ def test_extended_text_formats_extract_content():
         r"\section{Title}" + "\n" + r"\textbf{Paragraph}", ".tex", ".md"
     )
 
-    assert html == "# Visible\n\nText & more\n"
+    assert html == "# Visible\n\nText \\& more\n"
     assert rst == "# Title\n\nParagraph\n"
     assert tex == "# Title\n\nParagraph\n"
 
@@ -197,7 +267,7 @@ def test_rtf_unknown_codepage_hex_escapes_fall_back_to_windows_1252(source: byte
 def test_rtf_fallback_does_not_rewrite_escaped_codepage_text():
     source = b"{\\rtf1 literal \\\\ansicpg1251 caf\xe9}"
 
-    assert format_content(source, ".rtf", ".md") == "literal \\ansicpg1251 café\n"
+    assert format_content(source, ".rtf", ".md") == r"literal \\ansicpg1251 café" + "\n"
 
 
 def test_rtf_input_respects_max_input_bytes():
@@ -407,13 +477,149 @@ def test_resource_limits_cap_decompressed_xml_parts(
         )
 
 
-def test_resource_limits_validate_max_decompressed_bytes():
-    with pytest.raises(ValueError, match="max_decompressed_bytes"):
-        ResourceLimits(max_decompressed_bytes=0)
-    with pytest.raises(ValueError, match="max_decompressed_bytes"):
+@pytest.mark.parametrize("suffix", [".docx", ".odt"])
+def test_xml_nesting_limit_applies_to_docx_and_odt(suffix: str):
+    from zipfile import ZipFile
+
+    corpus = _hostile_inputs()
+    limit = int(corpus["maxXmlNestingDepth"])
+    over_limit = int(corpus["xmlNestingDepth"])
+    if suffix == ".docx":
+        source = format_content("text", ".md", ".docx")
+        part_name = "word/document.xml"
+        wrapper = (
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body>"
+        )
+        closing = "</w:body></w:document>"
+        wrapper_depth = 2
+        nested_tag = "w:customXml"
+    else:
+        from odf.opendocument import OpenDocumentText
+
+        source_stream = BytesIO()
+        OpenDocumentText().save(source_stream)
+        source = source_stream.getvalue()
+        part_name = "content.xml"
+        wrapper = (
+            '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+            'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
+            "<office:body><office:text><text:p>"
+        )
+        closing = "</text:p></office:text></office:body></office:document-content>"
+        wrapper_depth = 4
+        nested_tag = "text:span"
+
+    def package_with_depth(depth: int) -> bytes:
+        nested = f"<{nested_tag}>" * depth + "x" + f"</{nested_tag}>" * depth
+        rewritten = BytesIO()
+        with ZipFile(BytesIO(source)) as archive, ZipFile(rewritten, "w") as output:
+            for info in archive.infolist():
+                contents = (
+                    (wrapper + nested + closing).encode("utf-8")
+                    if info.filename == part_name
+                    else archive.read(info.filename)
+                )
+                output.writestr(info, contents)
+        return rewritten.getvalue()
+
+    format_content(package_with_depth(limit - wrapper_depth), suffix, ".md")
+    started = time.perf_counter()
+    with pytest.raises(DocumentParseError, match=f"deeper than {limit} levels"):
+        format_content(
+            package_with_depth(over_limit - wrapper_depth), suffix, ".md"
+        )
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1, f"{suffix} XML depth check took {elapsed:.3f}s"
+
+
+def test_resource_limits_validate_with_shared_names_and_messages():
+    for field in _cross_platform_contract()["resourceLimits"]:
+        with pytest.raises(
+            InvalidOptionError,
+            match=field["pythonName"],
+        ) as error:
+            ResourceLimits(**{field["pythonName"]: 0})
+        assert "must be a positive integer when set." in str(error.value)
+
+    with pytest.raises(InvalidOptionError, match="max_decompressed_bytes"):
         ResourceLimits(max_decompressed_bytes=True)
-    with pytest.raises(ValueError, match="max_total_decompressed_bytes"):
-        ResourceLimits(max_total_decompressed_bytes=0)
+
+
+def test_zip_compression_ratio_is_rejected_from_shared_fixture():
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    source = format_content("text", ".md", ".docx")
+    expanded = BytesIO()
+    payload = "A" * int(_hostile_inputs()["compressionPayloadRepeat"])
+    with ZipFile(BytesIO(source)) as archive, ZipFile(
+        expanded, "w", compression=ZIP_DEFLATED
+    ) as output:
+        for info in archive.infolist():
+            output.writestr(info, archive.read(info.filename))
+        output.writestr("custom/payload.bin", payload)
+
+    with ZipFile(BytesIO(expanded.getvalue())) as archive:
+        payload_info = archive.getinfo("custom/payload.bin")
+        ratio = payload_info.file_size / payload_info.compress_size
+    assert ratio > int(_hostile_inputs()["maxZipCompressionRatio"])
+
+    started = time.perf_counter()
+    with pytest.raises(ResourceLimitError, match="maximum ZIP compression ratio"):
+        format_content(expanded.getvalue(), ".docx", ".md")
+    elapsed = time.perf_counter() - started
+    assert elapsed < 1, f"ZIP ratio check took {elapsed:.3f}s"
+
+
+def test_html_nesting_cap_matches_shared_cross_platform_fixture():
+    corpus = _hostile_inputs()
+    depth_limit = int(corpus["maxHtmlNestingDepth"])
+    over_limit = int(corpus["htmlNestingDepth"])
+
+    assert format_content("<x>" * depth_limit + "ok" + "</x>" * depth_limit, ".html", ".md")
+    assert format_content("<br>" * over_limit + "ok", ".html", ".md")
+    with pytest.raises(DocumentParseError, match=f"deeper than {depth_limit} levels"):
+        format_content("<x>" * over_limit + "text" + "</x>" * over_limit, ".html", ".md")
+
+
+def test_rtf_group_and_control_word_limits_use_shared_fixture():
+    corpus = _hostile_inputs()
+    group_depth = int(corpus["rtfGroupDepth"])
+    control_word = str(corpus["overlongRtfControlWord"])
+    nested = b"{\\rtf1" + b"{" * (group_depth - 1) + b"text" + b"}" * group_depth
+    overlong = b"{\\rtf1\\" + control_word.encode("ascii") + b" text}"
+
+    with pytest.raises(ResourceLimitError, match="group nesting"):
+        format_content(nested, ".rtf", ".md")
+    with pytest.raises(ResourceLimitError, match="control word"):
+        format_content(overlong, ".rtf", ".md")
+
+
+def test_html_and_rtf_readers_handle_deterministic_fuzz_inputs():
+    generator = random.Random(1305)
+    text_alphabet = "abc XYZ 012<> &"
+    tags = ("div", "span", "p", "strong", "script")
+    for _ in range(100):
+        text = "".join(generator.choice(text_alphabet) for _ in range(generator.randrange(1, 80)))
+        tag = generator.choice(tags)
+        html_input = f'<{tag} data-x="{generator.randrange(100)}">{text}</{tag}>'
+        assert isinstance(format_content(html_input, ".html", ".md"), str)
+
+        rtf_group = "{\\b " + text.replace("{", r"\\{").replace("}", r"\\}") + "}"
+        rtf_input = f"{{\\rtf1 {rtf_group}\\par}}"
+        assert isinstance(format_content(rtf_input.encode("ascii"), ".rtf", ".md"), str)
+
+
+def test_bounded_parsers_keep_adversarial_inputs_within_time_budget():
+    corpus = _hostile_inputs()
+    depth = int(corpus["maxHtmlNestingDepth"])
+    html_input = "<x>" * depth + "ok" + "</x>" * depth
+    rtf_input = b"{\\rtf1 " + b"a " * 100_000 + b"}"
+    started = time.perf_counter()
+    format_content(html_input, ".html", ".md")
+    format_content(rtf_input, ".rtf", ".md")
+    elapsed = time.perf_counter() - started
+    assert elapsed < 5, f"bounded HTML and RTF parsers took {elapsed:.3f}s"
 
 
 @pytest.mark.parametrize("suffix", [".docx", ".odt"])
@@ -590,7 +796,9 @@ def test_docx_and_pdf_outputs_keep_hostile_markup_literal():
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in document_xml
     assert "&amp;" in document_xml
     assert "<script>" not in document_xml
-    assert format_content(docx, ".docx", ".md") == text + "\n"
+    assert format_content(docx, ".docx", ".md") == (
+        r"\<script\>alert\(1\)\<\/script\> \& \"quoted\" \'apostrophe\' café" + "\n"
+    )
 
     pdf = format_content(text, ".md", ".pdf")
     extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text() or ""
@@ -729,7 +937,7 @@ def test_unknown_preset_fails_explicitly(tmp_path: Path):
     source = tmp_path / "input.md"
     source.write_text("A document.", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="Unknown preset"):
+    with pytest.raises(InvalidOptionError, match="Unknown preset"):
         format_file(source, tmp_path / "output.html", preset="unlisted")
 
 
@@ -738,7 +946,7 @@ def test_custom_template_rejects_unsafe_css_values(tmp_path: Path):
     source.write_text("A document.", encoding="utf-8")
     unsafe_colors = ColorScheme("unsafe", "#111111", "</style><script>", "#333333")
 
-    with pytest.raises(ValueError, match="six-digit hexadecimal"):
+    with pytest.raises(InvalidOptionError, match="six-digit hexadecimal"):
         format_file(source, tmp_path / "output.html", color_scheme=unsafe_colors)
 
 
@@ -746,25 +954,25 @@ def test_unsupported_output_fails_explicitly(tmp_path: Path):
     source = tmp_path / "input.md"
     source.write_text("A document.", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="Unsupported output format"):
+    with pytest.raises(UnsupportedFormatError, match="Unsupported output format"):
         format_file(source, tmp_path / "output.doc", preset="formal")
 
 
 def test_unsupported_formats_fail_explicitly_for_in_memory_and_files(tmp_path: Path):
-    with pytest.raises(ValueError, match="Unsupported input format '.xyz'"):
+    with pytest.raises(UnsupportedFormatError, match="Unsupported input format '.xyz'"):
         format_content("document", ".xyz", ".md")
-    with pytest.raises(ValueError, match=r"Unsupported input format '\(no extension\)'"):
+    with pytest.raises(UnsupportedFormatError, match=r"Unsupported input format '\(no extension\)'"):
         format_content("document", "", ".md")
-    with pytest.raises(ValueError, match="Unsupported output format '.xyz'"):
+    with pytest.raises(UnsupportedFormatError, match="Unsupported output format '.xyz'"):
         format_content("document", ".md", ".xyz")
-    with pytest.raises(ValueError, match=r"Unsupported output format '\(no extension\)'"):
+    with pytest.raises(UnsupportedFormatError, match=r"Unsupported output format '\(no extension\)'"):
         format_content("document", ".md", "")
 
-    with pytest.raises(ValueError, match="Unsupported input format '.xyz'"):
+    with pytest.raises(UnsupportedFormatError, match="Unsupported input format '.xyz'"):
         format_file(tmp_path / "missing.xyz", tmp_path / "output.md")
-    with pytest.raises(ValueError, match=r"Unsupported input format '\(no extension\)'"):
+    with pytest.raises(UnsupportedFormatError, match=r"Unsupported input format '\(no extension\)'"):
         format_file(tmp_path / "missing", tmp_path / "output.md")
-    with pytest.raises(ValueError, match=r"Unsupported output format '\(no extension\)'"):
+    with pytest.raises(UnsupportedFormatError, match=r"Unsupported output format '\(no extension\)'"):
         format_file(tmp_path / "missing.xyz", tmp_path / "output")
 
 

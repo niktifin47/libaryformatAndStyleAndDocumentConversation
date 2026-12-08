@@ -49,6 +49,13 @@ export interface FormatCapability {
   readonly writeDependency: string | null;
 }
 
+export interface PdfFontFiles {
+  /** TrueType/OpenType font file with the regular face. */
+  readonly regular: string;
+  /** Optional font file for strong text; defaults to the regular face. */
+  readonly bold?: string;
+}
+
 /** Limits are unset (unlimited) by default and are not a parser sandbox. */
 export interface ResourceLimits {
   /** Maximum input size in bytes (UTF-8 bytes for string input). */
@@ -75,7 +82,7 @@ export function validateResourceLimits(limits: ResourceLimits | null | undefined
   for (const name of LIMIT_NAMES) {
     const value = limits[name];
     if (value != null && (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0)) {
-      throw new InvalidOptionError(`${name} must be a positive integer or undefined.`);
+      throw new InvalidOptionError(`${name} must be a positive integer when set.`);
     }
   }
 }

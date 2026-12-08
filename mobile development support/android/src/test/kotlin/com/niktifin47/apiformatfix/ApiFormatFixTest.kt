@@ -5,6 +5,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -92,7 +93,7 @@ class ApiFormatFixTest {
         assertTrue("&amp;" in documentXml.orEmpty())
         assertTrue("<script>" !in documentXml.orEmpty())
         assertEquals(
-            "$source\n",
+            """\<script\>alert\(1\)\<\/script\> \& \"quoted\" \'apostrophe\' café""" + "\n",
             ApiFormatFix.formatContent(context, docx, "docx", "md").toString(Charsets.UTF_8),
         )
     }
@@ -157,7 +158,7 @@ class ApiFormatFixTest {
 
         val markdown = ApiFormatFix.formatContent(context, source, "docx", "md")
             .toString(Charsets.UTF_8)
-        assertEquals("café <script>alert(1)</script>\n", markdown)
+        assertEquals("café \\<script\\>alert\\(1\\)\\<\\/script\\>\n", markdown)
 
         val html = ApiFormatFix.formatContent(context, source, "docx", "html")
             .toString(Charsets.UTF_8)
@@ -238,7 +239,7 @@ class ApiFormatFixTest {
     }
 
     @Test
-    fun pdfOutputSupportsWinAnsiAndRejectsUnsupportedUnicode() {
+    fun pdfOutputSupportsWinAnsiAndSafelyReplacesUnsupportedUnicode() {
         val context = RuntimeEnvironment.getApplication()
         val hostileText = """<b>literal</b> & <script>alert(1)</script> café"""
         val hostilePdf = ApiFormatFix.formatContent(context, hostileText, "md", "pdf")
@@ -258,10 +259,12 @@ class ApiFormatFixTest {
             .trim()
         assertEquals("café € — “quoted”", extracted)
 
-        for (text in listOf("Привет", "😀")) {
-            assertThrows(IllegalArgumentException::class.java) {
-                ApiFormatFix.formatContent(context, text, "md", "pdf")
-            }
+        for ((text, expected) in listOf("Привет" to "??????", "😀" to "?")) {
+            val unsupported = ApiFormatFix.formatContent(context, text, "md", "pdf")
+            val replaced = PDDocument.load(ByteArrayInputStream(unsupported))
+                .use(PDFTextStripper()::getText)
+                .trim()
+            assertEquals(expected, replaced)
         }
     }
 
@@ -321,6 +324,7 @@ class ApiFormatFixTest {
             ApiFormatFix.formatContent(context, "text".toByteArray(), "md", "")
         }
         assertEquals("Unsupported output format (no extension).", missingOutputExtension.message)
+        assertTrue(unsupportedInput is IllegalArgumentException)
     }
 
     @Test
@@ -531,15 +535,15 @@ class ApiFormatFixTest {
                 "word/styles.xml" to stylesXml,
             ),
         )
-        assertTrue(
-            "Document text" in ApiFormatFix.formatContent(
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.formatContent(
                 context,
                 scopedDocx,
                 "docx",
                 "md",
                 resourceLimits = ResourceLimits(maxDecompressedBytes = limit),
-            ).toString(Charsets.UTF_8),
-        )
+            )
+        }
 
         val oversizedNumbering =
             """<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><!--${"n".repeat(220)}--></w:numbering>"""
@@ -552,7 +556,81 @@ class ApiFormatFixTest {
                 resourceLimits = ResourceLimits(maxDecompressedBytes = limit),
             )
         }
+    }
 
+        @Test
+        fun zipCompressionRatioAndXmlDepthUseTheSharedHostileFixture() {
+            val context = RuntimeEnvironment.getApplication()
+            val corpus = hostileInputs()
+            val payload = "A".repeat(corpus.getInt("compressionPayloadRepeat"))
+            val bomb = docxWithEntries(
+                mapOf(
+                    "word/document.xml" to
+                        """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>""",
+                    "custom/payload.bin" to payload,
+                ),
+            )
+            val zipStarted = System.nanoTime()
+            val zipError = assertThrows(ResourceLimitException::class.java) {
+                ApiFormatFix.formatContent(context, bomb, "docx", "md")
+            }
+            val zipElapsedMillis = (System.nanoTime() - zipStarted) / 1_000_000
+            assertTrue(
+                zipError.message!!.contains(
+                    "maximum ZIP compression ratio (${corpus.getInt("maxZipCompressionRatio")}:1)",
+                ),
+            )
+            assertTrue("ZIP ratio check took $zipElapsedMillis ms", zipElapsedMillis < 1000)
+
+            val innerDepth = corpus.getInt("xmlNestingDepth")
+            val nested = "<w:customXml>".repeat(innerDepth) +
+                "<w:t>text</w:t>" +
+                "</w:customXml>".repeat(innerDepth)
+            val xml =
+                """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>$nested</w:body></w:document>"""
+            val started = System.nanoTime()
+            val depthError = assertThrows(DocumentParseException::class.java) {
+                ApiFormatFix.formatContent(
+                    context,
+                    docxWithDocumentXml(xml),
+                    "docx",
+                    "md",
+                )
+            }
+            val elapsedMillis = (System.nanoTime() - started) / 1_000_000
+            assertTrue(depthError.message!!.contains("nesting is deeper than 256 levels"))
+            assertTrue("deep XML check took $elapsedMillis ms", elapsedMillis < 1000)
+        }
+
+        @Test
+        fun decompressedStylesXmlHonorsMaxDecompressedBytes() {
+            val context = RuntimeEnvironment.getApplication()
+            val documentXml =
+                """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Document text</w:t></w:r></w:p></w:body></w:document>"""
+            val stylesXml =
+                """<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><!--${"s".repeat(220)}--></w:styles>"""
+            val stylesBytes = stylesXml.toByteArray(Charsets.UTF_8).size
+            val input = docxWithEntries(
+                mapOf(
+                    "word/document.xml" to documentXml,
+                    "word/styles.xml" to stylesXml,
+                ),
+            )
+
+            assertThrows(ResourceLimitException::class.java) {
+                ApiFormatFix.formatContent(
+                    context,
+                    input,
+                    "docx",
+                    "md",
+                    resourceLimits = ResourceLimits(maxDecompressedBytes = stylesBytes.toLong() - 1),
+                )
+            }
+        }
+
+    @Test
+    fun malformedDocumentsHaveFormatDiagnostics() {
+        val context = RuntimeEnvironment.getApplication()
         val docxError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(
                 context,
@@ -679,6 +757,11 @@ class ApiFormatFixTest {
                 numberingXml?.let { put("word/numbering.xml", it) }
             },
         )
+
+    private fun hostileInputs(): JSONObject {
+        val stream = requireNotNull(javaClass.getResourceAsStream("/hostile-inputs.json"))
+        return JSONObject(stream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+    }
 
     private fun docxWithEntries(entries: Map<String, String>): ByteArray =
         ByteArrayOutputStream().also { output ->

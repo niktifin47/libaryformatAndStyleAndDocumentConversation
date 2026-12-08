@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,8 +11,10 @@ import { SaxesParser } from "saxes";
 
 import {
   DocumentParseError,
+  InvalidOptionError,
   MissingDependencyError,
   ResourceLimitError,
+  getFormatCapabilities,
   formatContent,
   formatFile,
 } from "../src/index.ts";
@@ -25,11 +27,124 @@ const run = (text: string, extra = ""): string => `<w:r>${extra}<w:t xml:space="
 const paragraph = (inner: string, properties = ""): string =>
   `<w:p>${properties && `<w:pPr>${properties}</w:pPr>`}${inner}</w:p>`;
 
+interface HostileInputs {
+  readonly maxZipCompressionRatio: number;
+  readonly compressionPayloadRepeat: number;
+  readonly maxXmlNestingDepth: number;
+  readonly xmlNestingDepth: number;
+  readonly maxHtmlNestingDepth: number;
+  readonly htmlNestingDepth: number;
+  readonly maxRtfGroupDepth: number;
+  readonly rtfGroupDepth: number;
+  readonly maxRtfControlWordLength: number;
+  readonly overlongRtfControlWord: string;
+  readonly pdfStressPageCount: number;
+  readonly pdfStressTextCharsPerPage: number;
+}
+
+interface CrossPlatformContract {
+  readonly conversions: readonly {
+    readonly name: string;
+    readonly inputFormat: string;
+    readonly outputFormat: string;
+    readonly input: string;
+    readonly expected: string;
+  }[];
+  readonly sharedCapabilities: readonly {
+    readonly extension: string;
+    readonly canRead: boolean;
+    readonly canWrite: boolean;
+  }[];
+  readonly resourceLimits: readonly {
+    readonly pythonName: string;
+    readonly nodeName:
+      | "maxInputBytes"
+      | "maxPdfPages"
+      | "maxTextChars"
+      | "maxDecompressedBytes"
+      | "maxTotalDecompressedBytes";
+    readonly unit: string;
+  }[];
+  readonly rtfCases: readonly {
+    readonly name: string;
+    readonly input: string;
+    readonly expected: string;
+  }[];
+  readonly androidExcludedInputs: readonly string[];
+}
+
+async function hostileInputs(): Promise<HostileInputs> {
+  const contents = await readFile(
+    fileURLToPath(new URL("../../test-fixtures/hostile-inputs.json", import.meta.url)),
+    "utf8",
+  );
+  return JSON.parse(contents) as HostileInputs;
+}
+
+async function crossPlatformContract(): Promise<CrossPlatformContract> {
+  const contents = await readFile(
+    fileURLToPath(new URL("../../test-fixtures/cross-platform-contract.json", import.meta.url)),
+    "utf8",
+  );
+  return JSON.parse(contents) as CrossPlatformContract;
+}
+
 async function elapsed(operation: () => Promise<unknown>): Promise<number> {
   const started = performance.now();
   await operation().catch(() => undefined);
   return performance.now() - started;
 }
+
+test("shared conversion fixtures match expected Markdown", async () => {
+  const contract = await crossPlatformContract();
+
+  for (const fixture of contract.conversions) {
+    assert.equal(
+      await formatContent(fixture.input, fixture.inputFormat, fixture.outputFormat),
+      fixture.expected,
+      fixture.name,
+    );
+  }
+});
+
+test("shared format capabilities match the cross-platform contract", async () => {
+  const contract = await crossPlatformContract();
+  const capabilities = getFormatCapabilities();
+
+  for (const expected of contract.sharedCapabilities) {
+    const actual = capabilities[expected.extension];
+    assert.ok(actual, `Missing capability for ${expected.extension}`);
+    assert.equal(actual.canRead, expected.canRead, expected.extension);
+    assert.equal(actual.canWrite, expected.canWrite, expected.extension);
+  }
+});
+
+test("resource-limit fields reject invalid values with aligned messages", async () => {
+  const contract = await crossPlatformContract();
+
+  for (const field of contract.resourceLimits) {
+    await assert.rejects(
+      formatContent("text", ".md", ".md", {
+        resourceLimits: { [field.nodeName]: 0 },
+      }),
+      (error) =>
+        error instanceof InvalidOptionError &&
+        error.message === `${field.nodeName} must be a positive integer when set.`,
+    );
+  }
+});
+
+test("RTF paragraph and unknown-codepage behavior matches Python", async () => {
+  const contract = await crossPlatformContract();
+
+  for (const fixture of contract.rtfCases) {
+    assert.equal(
+      await formatContent(encode(fixture.input), ".rtf", ".md"),
+      fixture.expected,
+      fixture.name,
+    );
+  }
+});
 
 // --- DOCX ---
 
@@ -42,11 +157,82 @@ test("DOCX output round-trips headings, lists, and styles", async () => {
   assert.deepEqual([...bytes.subarray(0, 2)], [0x50, 0x4b]);
   assert.equal(
     await formatContent(bytes, ".docx", ".md"),
-    "# Summary\n\nBody text.\n\n- First item\n\n1. One\n2. Two\n",
+    "# Summary\n\nBody text\\.\n\n- First item\n\n1. One\n2. Two\n",
   );
   const html = await formatContent(bytes, ".docx", ".html");
   assert.match(html, /<h1>Summary<\/h1>/);
   assert.match(html, /<li>First item<\/li>/);
+});
+
+test("DOCX headings and lists round-trip through DOCX and HTML", async () => {
+  const source = (
+    await readFile(
+      fileURLToPath(new URL("../../test-fixtures/docx-roundtrip.md", import.meta.url)),
+      "utf8",
+    )
+  ).replace(/\r\n/g, "\n");
+  const first = await formatContent(source, ".md", ".docx");
+  const second = await formatContent(first, ".docx", ".docx");
+
+  assert.equal(await formatContent(second, ".docx", ".md"), source.replace(/\r\n/g, "\n"));
+  const html = await formatContent(second, ".docx", ".html");
+  assert.match(html, /<h1>Summary<\/h1>/);
+  assert.match(html, /<ul>\s*<li>Bullet item<\/li>\s*<\/ul>/);
+  assert.match(html, /<ol>\s*<li>First item<\/li>\s*<li>Second item<\/li>\s*<\/ol>/);
+});
+
+test("DOCX input extracts simple table cells in row order as paragraphs", async () => {
+  const source = docx(
+    `<w:tbl><w:tr><w:tc>${paragraph(run("Name"))}</w:tc><w:tc>${paragraph(run("Role"))}</w:tc></w:tr>` +
+      `<w:tr><w:tc>${paragraph(run("Ada"))}</w:tc><w:tc>${paragraph(run("Engineer"))}</w:tc></w:tr></w:tbl>`,
+  );
+
+  assert.equal(await formatContent(source, ".docx", ".md"), "Name\n\nRole\n\nAda\n\nEngineer\n");
+});
+
+test("DOCX input omits image alt text while preserving surrounding paragraphs", async () => {
+  const image =
+    '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+    '<wp:docPr id="1" name="image" descr="Hidden alt text"/></wp:inline></w:drawing></w:r></w:p>';
+  const source = docx(`${paragraph(run("Before"))}${image}${paragraph(run("After"))}`);
+
+  assert.equal(await formatContent(source, ".docx", ".md"), "Before\n\nAfter\n");
+});
+
+test("Non-Markdown input escapes markup punctuation in Markdown output", async () => {
+  const sourceText = (
+    await readFile(
+      fileURLToPath(new URL("../../test-fixtures/markdown-escaping.txt", import.meta.url)),
+      "utf8",
+    )
+  ).trim();
+  const xmlText = sourceText.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const source = docx(paragraph(run(xmlText)));
+  const expected = "\\*literal\\* \\<tag\\> \\& value\n";
+
+  assert.equal(await formatContent(source, ".docx", ".md"), expected);
+  assert.equal(await formatContent("*intentional*", ".md", ".md"), "*intentional*\n");
+
+  await withTempDir(async (directory) => {
+    const inputPath = join(directory, "source.docx");
+    const outputPath = join(directory, "source.md");
+    await writeFile(inputPath, source);
+    await formatFile(inputPath, outputPath);
+    assert.equal(await readFile(outputPath, "utf8"), expected);
+  });
+});
+
+test("combining marks and ZWJ sequences survive text, HTML, and DOCX conversions", async () => {
+  const contents = await readFile(
+    fileURLToPath(new URL("../../test-fixtures/unicode-sequences.json", import.meta.url)),
+    "utf8",
+  );
+  const text = (JSON.parse(contents) as { readonly text: string }).text;
+
+  assert.ok((await formatContent(text, ".txt", ".md")).includes(text));
+  assert.ok((await formatContent(text, ".txt", ".html")).includes(text));
+  const docx = await formatContent(text, ".txt", ".docx");
+  assert.ok((await formatContent(docx, ".docx", ".md")).includes(text));
 });
 
 test("DOCX output is well-formed, styled, and restarts each ordered list", async () => {
@@ -75,6 +261,32 @@ test("DOCX output is well-formed, styled, and restarts each ordered list", async
   assert.match(styles, /w:color w:val="17365D"/);
 });
 
+test("DOCX output preserves custom font family, size, and text colors", async () => {
+  const bytes = await formatContent("# Heading\n\n**Strong**", ".md", ".docx", {
+    preset: {
+      name: "custom",
+      fontFamily: "Inter",
+      fontSizePt: 12.5,
+      headingSizePt: 18,
+      colorScheme: "custom",
+    },
+    colorScheme: {
+      name: "custom",
+      text: "#112233",
+      heading: "#445566",
+      accent: "#778899",
+    },
+  });
+  const parts = unzipSync(bytes);
+  const styles = strFromU8(parts["word/styles.xml"] as Uint8Array);
+  const body = strFromU8(parts["word/document.xml"] as Uint8Array);
+
+  assert.match(styles, /w:ascii="Inter"/);
+  assert.match(styles, /<w:color w:val="112233"\/><w:sz w:val="25"/);
+  assert.match(styles, /<w:color w:val="445566"\/><w:sz w:val="36"/);
+  assert.match(body, /<w:b\/><w:color w:val="778899"\/>/);
+});
+
 test("DOCX output is reproducible and replaces characters XML cannot hold", async () => {
   const first = await formatContent("A\u0001B\ud800C & <script>alert(1)</script>\ttab", ".md", ".docx");
   const second = await formatContent("A\u0001B\ud800C & <script>alert(1)</script>\ttab", ".md", ".docx");
@@ -86,7 +298,7 @@ test("DOCX output is reproducible and replaces characters XML cannot hold", asyn
   assert.match(body, /<w:tab\/>/);
   assert.equal(
     await formatContent(first, ".docx", ".md"),
-    "A\ufffdB\ufffdC & <script>alert(1)</script>\ttab\n",
+    "A\ufffdB\ufffdC \\& \\<script\\>alert\\(1\\)\\<\\/script\\>\ttab\n",
   );
 });
 
@@ -242,7 +454,8 @@ test("malformed DOCX files have concise format errors", async () => {
 });
 
 test("deeply nested XML is rejected quickly instead of parsing in quadratic time", async () => {
-  const depth = 100_000;
+  const corpus = await hostileInputs();
+  const depth = corpus.xmlNestingDepth;
   const nestedDocx = docx("<w:p>".repeat(depth) + "</w:p>".repeat(depth));
   const nestedOdt = odt("<text:span>".repeat(depth) + "</text:span>".repeat(depth));
 
@@ -250,13 +463,78 @@ test("deeply nested XML is rejected quickly instead of parsing in quadratic time
     const time = await elapsed(() =>
       assert.rejects(
         formatContent(bytes, format, ".md"),
-        (error) => error instanceof DocumentParseError && /nesting is deeper than 256 levels/.test(error.message),
+        (error) =>
+          error instanceof DocumentParseError &&
+          error.message.includes(`nesting is deeper than ${corpus.maxXmlNestingDepth} levels`),
       ),
     );
-    assert.ok(time < 2000, `${format} took ${time} ms`);
+    assert.ok(time < 1000, `${format} took ${time} ms`);
   }
   const allowed = docx("<w:p>".repeat(200) + run("deep") + "</w:p>".repeat(200));
   assert.equal(await formatContent(allowed, ".docx", ".md"), "deep\n");
+});
+
+test("ZIP compression ratios are bounded using the shared hostile-input corpus", async () => {
+  const corpus = await hostileInputs();
+  const entries = Object.fromEntries(
+    Object.entries(unzipSync(docx(paragraph(run("safe"))))).map(([name, bytes]) => [
+      name,
+      strFromU8(bytes),
+    ]),
+  );
+  entries["custom/payload.bin"] = "A".repeat(corpus.compressionPayloadRepeat);
+  const bytes = zip(entries);
+
+  const time = await elapsed(() =>
+    assert.rejects(
+      formatContent(bytes, ".docx", ".md"),
+      (error) =>
+        error instanceof ResourceLimitError &&
+        error.message.includes(`maximum ZIP compression ratio (${corpus.maxZipCompressionRatio}:1)`),
+    ),
+  );
+  assert.ok(time < 1000, `ZIP ratio check took ${time} ms`);
+});
+
+test("HTML nesting is capped and valid boundary-depth input remains accepted", async () => {
+  const corpus = await hostileInputs();
+  const allowedDepth = corpus.maxHtmlNestingDepth;
+  const rejectedDepth = corpus.htmlNestingDepth;
+  assert.equal(
+    (await formatContent("<x>".repeat(allowedDepth) + "ok" + "</x>".repeat(allowedDepth), ".html", ".md"))
+      .trim(),
+    "ok",
+  );
+  const time = await elapsed(() =>
+    assert.rejects(
+      formatContent(
+        "<x>".repeat(rejectedDepth) + "deep" + "</x>".repeat(rejectedDepth),
+        ".html",
+        ".md",
+      ),
+      (error) =>
+        error instanceof DocumentParseError &&
+        error.message.includes(`deeper than ${allowedDepth} levels`),
+    ),
+  );
+  assert.ok(time < 1000, `HTML depth check took ${time} ms`);
+});
+
+test("HTML and RTF readers handle deterministic fuzz inputs", async () => {
+  const alphabet = "abc XYZ 012<> &";
+  const tags = ["div", "span", "p", "strong", "script"];
+  let state = 1305;
+  const next = (maximum: number): number => {
+    state = (state * 48271) % 0x7fffffff;
+    return state % maximum;
+  };
+  for (let iteration = 0; iteration < 100; iteration++) {
+    const text = Array.from({ length: 1 + next(80) }, () => alphabet[next(alphabet.length)]).join("");
+    const tag = tags[next(tags.length)];
+    assert.equal(typeof (await formatContent(`<${tag}>${text}</${tag}>`, ".html", ".md")), "string");
+    const rtf = encode(`{\\rtf1 {\\b ${text}}\\par}`);
+    assert.equal(typeof (await formatContent(rtf, ".rtf", ".md")), "string");
+  }
 });
 
 test("extracted text and decompressed size limits apply to DOCX", async () => {
@@ -407,7 +685,7 @@ test("RTF input extracts text and drops formatting and metadata groups", async (
       ".rtf",
       ".md",
     ),
-    "First\n\nSecond {braced} \\ € é\n",
+    "First Second \\{braced\\} \\\\ € é\n",
   );
 });
 
@@ -444,6 +722,17 @@ test("RTF input ignores control words that match Object.prototype names", async 
   );
 });
 
+test("RTF group depth and control-word length are bounded by the shared corpus", async () => {
+  const corpus = await hostileInputs();
+  const nested = encode(
+    `{\\rtf1${"{".repeat(corpus.rtfGroupDepth - 1)}text${"}".repeat(corpus.rtfGroupDepth)}}`,
+  );
+  const overlong = encode(`{\\rtf1\\${corpus.overlongRtfControlWord} text}`);
+
+  await assert.rejects(formatContent(nested, ".rtf", ".md"), ResourceLimitError);
+  await assert.rejects(formatContent(overlong, ".rtf", ".md"), ResourceLimitError);
+});
+
 test("RTF input with long whitespace runs is parsed in linear time", async () => {
   const source = encode(`{\\rtf1 a${" ".repeat(200_000)}b\\par ${"\t".repeat(100_000)}c}`);
 
@@ -470,7 +759,7 @@ test("PDF output and input round-trip text", async () => {
   const markdown = await formatContent(pdf, ".pdf", ".md");
   assert.match(markdown, /Summary/);
   assert.match(markdown, /First item/);
-  assert.match(markdown, /Paragraph text\./);
+  assert.match(markdown, /Paragraph text\\\./);
 });
 
 test("PDF output draws document text literally and replaces unsupported characters", async () => {
@@ -483,7 +772,77 @@ test("PDF output draws document text literally and replaces unsupported characte
 
   assert.equal(
     await formatContent(pdf, ".pdf", ".md"),
-    "<b>x</b> & <script>alert(1)</script> café — “quoted” ?????? ?\n",
+    "\\<b\\>x\\<\\/b\\> \\& \\<script\\>alert\\(1\\)\\<\\/script\\> café — “quoted” \\?\\?\\?\\?\\?\\? \\?\n",
+  );
+});
+
+test("PDF output embeds provided fonts to preserve non-Windows-1252 text", async () => {
+  const pdf = await formatContent("Unicode: **Привет** — café", ".md", ".pdf", {
+    pdfFonts: {
+      regular: fileURLToPath(
+        new URL("../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf", import.meta.url),
+      ),
+      bold: fileURLToPath(
+        new URL("../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Bold.ttf", import.meta.url),
+      ),
+    },
+  });
+
+  assert.equal(await formatContent(pdf, ".pdf", ".md"), "Unicode\\: Привет — café\n");
+});
+
+test("PDF Unicode output matches the shared text-extraction fixture", async () => {
+  const source = (
+    await readFile(
+      fileURLToPath(new URL("../../test-fixtures/pdf-unicode.txt", import.meta.url)),
+      "utf8",
+    )
+  ).trim();
+  const pdf = await formatContent(source, ".md", ".pdf");
+  const loading = getDocument({ data: new Uint8Array(pdf) });
+  const document = await loading.promise;
+
+  try {
+    const content = await (await document.getPage(1)).getTextContent();
+    assert.equal(content.items.map((item) => ("str" in item ? item.str : "")).join(""), source);
+  } finally {
+    await loading.destroy();
+  }
+});
+
+test("RTL text is preserved outside PDF output and degrades safely in built-in PDF fonts", async () => {
+  const source = (
+    await readFile(fileURLToPath(new URL("../../test-fixtures/rtl.txt", import.meta.url)), "utf8")
+  ).trim();
+  assert.equal(await formatContent(source, ".md", ".md"), `${source}\n`);
+  assert.ok((await formatContent(source, ".md", ".html")).includes(`<p>${source}</p>`));
+  const docxBytes = await formatContent(source, ".md", ".docx");
+  assert.equal(await formatContent(docxBytes, ".docx", ".md"), `${source}\n`);
+  const pdf = await formatContent(source, ".md", ".pdf");
+
+  assert.equal(await formatContent(pdf, ".pdf", ".md"), "\\?\\?\\?\\?\\? \\?\\?\\?\\?\\?\\?\\?\n");
+});
+
+test("PDF output reuses the regular embedded font when no bold face is provided", async () => {
+  const pdf = await formatContent("**Привет**", ".md", ".pdf", {
+    pdfFonts: {
+      regular: fileURLToPath(
+        new URL("../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf", import.meta.url),
+      ),
+    },
+  });
+
+  assert.equal(await formatContent(pdf, ".pdf", ".md"), "Привет\n");
+});
+
+test("PDF font options reject missing paths and non-PDF output", async () => {
+  await assert.rejects(
+    formatContent("text", ".md", ".pdf", { pdfFonts: { regular: " " } }),
+    (error) => error instanceof InvalidOptionError && /regular font file path/.test(error.message),
+  );
+  await assert.rejects(
+    formatContent("text", ".md", ".docx", { pdfFonts: { regular: "font.ttf" } }),
+    (error) => error instanceof InvalidOptionError && /only be used when the output format is PDF/.test(error.message),
   );
 });
 
