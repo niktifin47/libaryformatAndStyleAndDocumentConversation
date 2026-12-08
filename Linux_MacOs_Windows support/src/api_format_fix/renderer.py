@@ -524,8 +524,6 @@ def _load_binary_document(
             from docx import Document as WordDocument
             from docx.opc.exceptions import PackageNotFoundError
             from docx.oxml.ns import qn
-            from docx.table import Table
-            from docx.text.paragraph import Paragraph
             from lxml.etree import XMLSyntaxError
         except ImportError as error:
             raise MissingDependencyError(
@@ -593,18 +591,9 @@ def _load_binary_document(
                     "list_item" if num_format == "bullet" else "ordered_item",
                     start_value,
                 )
-        def iter_paragraphs():
-            for item in word_document.iter_inner_content():
-                if isinstance(item, Paragraph):
-                    yield item
-                elif isinstance(item, Table):
-                    for row in item.rows:
-                        for cell in row.cells:
-                            yield from cell.paragraphs
-
         blocks = []
         text_size = 0
-        for paragraph in iter_paragraphs():
+        for paragraph in word_document.paragraphs:
             if not paragraph.text.strip():
                 continue
             text_size += len(paragraph.text)
@@ -938,20 +927,12 @@ def _render_html(document: Document, template: Template, colors: ColorScheme) ->
 """
 
 
-_MARKDOWN_PUNCTUATION = frozenset(r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~""")
-
-
-def _escape_markdown_text(text: str) -> str:
-    return "".join(f"\\{character}" if character in _MARKDOWN_PUNCTUATION else character for character in text)
-
-
-def _render_markdown(document: Document, escape_markup: bool = False) -> str:
+def _render_markdown(document: Document) -> str:
     output = []
     list_kind = None
     list_group = None
     ordered_number = 0
     for block in document.blocks:
-        text = _escape_markdown_text(block.text) if escape_markup else block.text
         if block.kind in {"list_item", "ordered_item"}:
             next_list_kind = block.kind
             if list_kind != next_list_kind or list_group != block.list_group:
@@ -962,9 +943,9 @@ def _render_markdown(document: Document, escape_markup: bool = False) -> str:
                 ordered_number = (block.list_start or 1) - 1
             if block.kind == "ordered_item":
                 ordered_number += 1
-                output.append(f"{ordered_number}. {text}")
+                output.append(f"{ordered_number}. {block.text}")
             else:
-                output.append(f"- {text}")
+                output.append(f"- {block.text}")
             continue
         if list_kind:
             output.append("")
@@ -972,9 +953,9 @@ def _render_markdown(document: Document, escape_markup: bool = False) -> str:
             list_group = None
         if block.kind.startswith("heading"):
             level = int(block.kind.removeprefix("heading"))
-            output.extend(("#" * level + " " + text, ""))
+            output.extend(("#" * level + " " + block.text, ""))
         else:
-            output.extend((text, ""))
+            output.extend((block.text, ""))
     return "\n".join(output).rstrip() + ("\n" if output else "")
 
 
@@ -1225,7 +1206,7 @@ def format_content(
         document = remove_suspicious_characters(document)
     template, colors = _resolve_template(preset, color_scheme, font_family)
     if output_suffix in {".md", ".cv"}:
-        return _render_markdown(document, escape_markup=input_suffix not in {".md", ".cv"})
+        return _render_markdown(document)
     if output_suffix == ".html":
         return _render_html(document, template, colors)
 
@@ -1260,10 +1241,7 @@ def format_file(
     if remove_hidden_characters:
         document = remove_suspicious_characters(document)
     template, colors = _resolve_template(preset, color_scheme, font_family)
-    if suffix in {".md", ".cv"}:
-        rendered = _render_markdown(document, escape_markup=source.suffix.lower() not in {".md", ".cv"})
-        destination.write_text(rendered, encoding="utf-8")
-    elif suffix == ".html":
+    if suffix in {".md", ".cv", ".html"}:
         rendered = render_document(document, suffix, template, colors)
         destination.write_text(rendered or "", encoding="utf-8")
     elif suffix == ".docx":

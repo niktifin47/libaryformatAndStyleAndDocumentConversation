@@ -3,7 +3,6 @@ import { extname } from "node:path";
 
 import {
   DocumentParseError,
-  InvalidOptionError,
   ResourceLimitError,
   UnsupportedFormatError,
 } from "./errors.ts";
@@ -13,7 +12,6 @@ import type {
   ColorScheme,
   Document,
   FormatCapability,
-  PdfFontFiles,
   ResourceLimits,
   Template,
 } from "./models.ts";
@@ -41,8 +39,6 @@ export interface FormatOptions extends StyleOptions {
   /** Remove invisible/control characters from extracted text. Text is preserved by default. */
   readonly removeHiddenCharacters?: boolean;
   readonly resourceLimits?: ResourceLimits | null;
-  /** Font files to embed in PDF output when built-in fonts lack required glyphs. */
-  readonly pdfFonts?: PdfFontFiles | null;
 }
 
 export type TextOutputFormat = "md" | ".md" | "cv" | ".cv" | "html" | ".html";
@@ -191,21 +187,12 @@ ${output.join("\n")}
 `;
 }
 
-const MARKDOWN_PUNCTUATION = new Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~");
-
-function escapeMarkdownText(text: string): string {
-  return Array.from(text, (character) =>
-    MARKDOWN_PUNCTUATION.has(character) ? `\\${character}` : character,
-  ).join("");
-}
-
-function renderMarkdown(document: Document, escapeMarkup = false): string {
+function renderMarkdown(document: Document): string {
   const output: string[] = [];
   let listKind: string | null = null;
   let listGroup: string | undefined;
   let orderedNumber = 0;
   for (const block of document.blocks) {
-    const text = escapeMarkup ? escapeMarkdownText(block.text) : block.text;
     if (block.kind === "list_item" || block.kind === "ordered_item") {
       if (listKind !== block.kind || listGroup !== block.listGroup) {
         if (listKind) output.push("");
@@ -213,7 +200,7 @@ function renderMarkdown(document: Document, escapeMarkup = false): string {
         listGroup = block.listGroup;
         orderedNumber = (block.listStart ?? 1) - 1;
       }
-      output.push(block.kind === "ordered_item" ? `${++orderedNumber}. ${text}` : `- ${text}`);
+      output.push(block.kind === "ordered_item" ? `${++orderedNumber}. ${block.text}` : `- ${block.text}`);
       continue;
     }
     if (listKind) {
@@ -223,9 +210,9 @@ function renderMarkdown(document: Document, escapeMarkup = false): string {
     }
     if (block.kind.startsWith("heading")) {
       const level = Number(block.kind.slice("heading".length));
-      output.push(`${"#".repeat(level)} ${text}`, "");
+      output.push(`${"#".repeat(level)} ${block.text}`, "");
     } else {
-      output.push(text, "");
+      output.push(block.text, "");
     }
   }
   return trimEndPy(output.join("\n")) + (output.length > 0 ? "\n" : "");
@@ -373,14 +360,9 @@ export async function inspectFile(
   return inspectDocument(await loadDocument(path, resourceLimits));
 }
 
-async function renderBinary(
-  document: Document,
-  suffix: string,
-  style: ResolvedStyle,
-  pdfFonts?: PdfFontFiles | null,
-): Promise<Uint8Array> {
+async function renderBinary(document: Document, suffix: string, style: ResolvedStyle): Promise<Uint8Array> {
   if (suffix === ".docx") return (await import("./writers/docx.ts")).renderDocx(document, style);
-  return (await import("./writers/pdf.ts")).renderPdf(document, style, pdfFonts);
+  return (await import("./writers/pdf.ts")).renderPdf(document, style);
 }
 
 /**
@@ -417,9 +399,6 @@ export async function formatContent(
     throw new UnsupportedFormatError(`Unsupported input format ${describeSuffix(inputSuffix)}.`);
   }
   if (!canWrite(outputSuffix)) throw unsupportedOutput(outputSuffix);
-  if (options.pdfFonts != null && outputSuffix !== ".pdf") {
-    throw new InvalidOptionError("pdfFonts can only be used when the output format is PDF.");
-  }
   if (typeof input !== "string" && !(input instanceof Uint8Array)) {
     throw new TypeError("input must be a string or Uint8Array.");
   }
@@ -443,11 +422,9 @@ export async function formatContent(
   if (options.removeHiddenCharacters) document = removeSuspiciousCharacters(document);
 
   const style = resolveStyle(options.preset, options.colorScheme, options.fontFamily);
-  if (outputSuffix === ".md" || outputSuffix === ".cv") {
-    return renderMarkdown(document, inputSuffix !== ".md" && inputSuffix !== ".cv");
-  }
+  if (outputSuffix === ".md" || outputSuffix === ".cv") return renderMarkdown(document);
   if (outputSuffix === ".html") return renderHtml(document, style);
-  return renderBinary(document, outputSuffix, style, options.pdfFonts);
+  return renderBinary(document, outputSuffix, style);
 }
 
 /**
@@ -460,12 +437,8 @@ export async function formatFile(
   options: FormatOptions = {},
 ): Promise<string> {
   const suffix = normalizeSuffix(extname(outputPath));
-  const inputSuffix = normalizeSuffix(extname(inputPath));
   if (!canWrite(suffix)) {
     throw new UnsupportedFormatError(`Unsupported output format ${describeSuffix(suffix)}.`);
-  }
-  if (options.pdfFonts != null && suffix !== ".pdf") {
-    throw new InvalidOptionError("pdfFonts can only be used when the output format is PDF.");
   }
 
   validateResourceLimits(options.resourceLimits);
@@ -475,15 +448,11 @@ export async function formatFile(
 
   const style = resolveStyle(options.preset, options.colorScheme, options.fontFamily);
   if (suffix === ".md" || suffix === ".cv") {
-    await writeFile(
-      outputPath,
-      renderMarkdown(document, inputSuffix !== ".md" && inputSuffix !== ".cv"),
-      "utf8",
-    );
+    await writeFile(outputPath, renderMarkdown(document), "utf8");
   } else if (suffix === ".html") {
     await writeFile(outputPath, renderHtml(document, style), "utf8");
   } else {
-    await writeFile(outputPath, await renderBinary(document, suffix, style, options.pdfFonts));
+    await writeFile(outputPath, await renderBinary(document, suffix, style));
   }
   return outputPath;
 }

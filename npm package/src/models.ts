@@ -49,13 +49,6 @@ export interface FormatCapability {
   readonly writeDependency: string | null;
 }
 
-export interface PdfFontFiles {
-  /** TrueType/OpenType font file with the regular face. */
-  readonly regular: string;
-  /** Optional font file for strong text; defaults to the regular face. */
-  readonly bold?: string;
-}
-
 /** Limits are unset (unlimited) by default and are not a parser sandbox. */
 export interface ResourceLimits {
   /** Maximum input size in bytes (UTF-8 bytes for string input). */

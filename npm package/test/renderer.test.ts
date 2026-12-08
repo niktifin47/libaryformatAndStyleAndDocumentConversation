@@ -82,7 +82,7 @@ test("built-in fonts and palettes can be selected", async () => {
 test("extended text formats extract content", async () => {
   assert.equal(
     await formatContent("<h1>Visible</h1><script>hidden()</script><p>Text &amp; more</p>", ".html", ".md"),
-    "# Visible\n\nText \\& more\n",
+    "# Visible\n\nText & more\n",
   );
   assert.equal(await formatContent("Title\n=====\n\nParagraph", ".rst", ".md"), "# Title\n\nParagraph\n");
   assert.equal(
