@@ -24,6 +24,11 @@ def test_non_markdown_input_escapes_markup_punctuation_in_markdown_output(tmp_pa
     format_file(input_path, output_path)
     assert output_path.read_text(encoding="utf-8") == markdown
 
+    unnamed_path = tmp_path / "upload.md"
+    unnamed_path.write_bytes(data.getvalue())
+    format_file(unnamed_path, output_path, input_format="docx")
+    assert output_path.read_text(encoding="utf-8") == markdown
+
 
 def test_markdown_input_keeps_its_existing_markup():
     assert format_content("*intentional*", ".md", ".md") == "*intentional*\n"

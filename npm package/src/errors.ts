@@ -1,3 +1,4 @@
+/** Base class for library-defined conversion errors, not native I/O or type errors. */
 export class ApiFormatFixError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -8,7 +9,7 @@ export class ApiFormatFixError extends Error {
 /** The document is malformed, encrypted, or otherwise cannot be read. */
 export class DocumentParseError extends ApiFormatFixError {}
 
-/** A configured {@link ResourceLimits} value was exceeded. */
+/** A built-in or caller-configured resource limit was exceeded. */
 export class ResourceLimitError extends ApiFormatFixError {}
 
 /** The requested input or output format is not supported. */

@@ -1,9 +1,17 @@
 import json
+import subprocess
 import sys
 
 import pytest
 
 from api_format_fix import cli
+
+
+def _run_cli(*args: str, data: bytes = b"") -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, "-m", "api_format_fix.cli", *args],
+        input=data, capture_output=True, check=False, timeout=20,
+    )
 
 
 def test_cli_prints_package_version(monkeypatch: pytest.MonkeyPatch, capsys):
@@ -16,10 +24,12 @@ def test_cli_prints_package_version(monkeypatch: pytest.MonkeyPatch, capsys):
     assert capsys.readouterr().out == f"api-format-fix {cli.__version__}\n"
 
 
+@pytest.mark.parametrize("available", [False, True])
 def test_cli_diagnostics_are_json_and_describe_formats_and_dependencies(
-    monkeypatch: pytest.MonkeyPatch, capsys
+    monkeypatch: pytest.MonkeyPatch, capsys, available: bool,
 ):
     monkeypatch.setattr(sys, "argv", ["api-format-fix", "--diagnostics"])
+    monkeypatch.setattr(cli.importlib.util, "find_spec", lambda name: object() if available else None)
 
     cli.main()
 
@@ -29,12 +39,12 @@ def test_cli_diagnostics_are_json_and_describe_formats_and_dependencies(
     assert diagnostics["platform"]
     assert diagnostics["formats"][".rtf"] == {"read": True, "write": False}
     assert diagnostics["formats"][".pdf"] == {"read": True, "write": True}
-    assert set(diagnostics["optional_dependencies"]) == {"docx", "odt", "pdf", "rtf"}
-    assert all(
-        isinstance(available, bool)
-        for modules in diagnostics["optional_dependencies"].values()
-        for available in modules.values()
-    )
+    assert diagnostics["optional_dependencies"] == {
+        "docx": {"docx": available},
+        "odt": {"odf": available},
+        "pdf": {"pypdf": available, "reportlab": available},
+        "rtf": {"striprtf": available},
+    }
 
 
 def test_cli_reports_format_errors_concisely(monkeypatch: pytest.MonkeyPatch, capsys):
@@ -80,6 +90,25 @@ def test_cli_prompts_before_removing_hidden_characters(
         cli.main()
 
     assert destination.read_text(encoding="utf-8") == "Visiblehidden\n"
+
+
+def test_cli_exits_with_130_when_the_prompt_is_cancelled(
+    monkeypatch: pytest.MonkeyPatch, capsys
+):
+    monkeypatch.setattr(sys, "argv", ["api-format-fix", "input.md", "output.md"])
+    monkeypatch.setattr(sys, "stdin", type("Terminal", (), {"isatty": lambda self: True})())
+    monkeypatch.setattr(cli, "inspect_file", lambda path, **kwargs: ("finding",))
+
+    def cancel_prompt(prompt: str) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", cancel_prompt)
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    assert error.value.code == 130
+    assert capsys.readouterr().err == "\nCancelled.\n"
 
 
 def test_cli_reports_malformed_pdf_concisely(
@@ -224,3 +253,99 @@ def test_cli_debug_prints_traceback(monkeypatch: pytest.MonkeyPatch, capsys):
     output = capsys.readouterr().err
     assert "Traceback (most recent call last)" in output
     assert "Invalid input details" in output
+
+
+def test_json_errors_preserve_usage_conversion_and_debug_status(tmp_path):
+    usage = _run_cli("--unknown", "--json-errors")
+    assert usage.returncode == 2
+    assert usage.stdout == b""
+    error = json.loads(usage.stderr)["error"]
+    assert error.keys() == {"kind", "message", "exitCode"}
+    assert error["kind"] == "usage"
+    assert error["exitCode"] == 2
+    assert "--unknown" in error["message"]
+
+    paths = str(tmp_path / "missing.md"), str(tmp_path / "out.md")
+    failure = _run_cli("--json-errors", *paths)
+    assert failure.returncode == 2
+    assert json.loads(failure.stderr)["error"]["kind"] == "conversion"
+    debug = _run_cli("--json-errors", "--debug", *paths)
+    assert debug.returncode == 1
+    detail = json.loads(debug.stderr)["error"]
+    assert detail["exitCode"] == 1
+    assert "FileNotFoundError" in detail["stack"]
+
+
+def test_stdio_carries_only_document_bytes_and_enforces_input_limit():
+    args = ("--input-format", "MD", "--output-format", ".docx", "-", "-")
+    source = "# R\u00e9sum\u00e9".encode("utf-8")
+    binary = _run_cli(*args, data=source)
+    assert binary.returncode == 0, binary.stderr
+    assert binary.stdout.startswith(b"PK")
+    round_trip = _run_cli(
+        "--input-format=docx", "--output-format=md", "-", "-", data=binary.stdout
+    )
+    assert round_trip.returncode == 0, round_trip.stderr
+    assert round_trip.stdout == source + b"\n"
+
+    limited = _run_cli("--max-input-bytes", "7", *args, data=source)
+    assert limited.returncode == 2
+    assert b"max_input_bytes" in limited.stderr
+    assert limited.stdout == b""
+    assert b"--input-format is required" in _run_cli("-", "out.md").stderr
+    assert b"--output-format is required" in _run_cli("input.md", "-").stderr
+
+
+def test_format_overrides_replace_both_path_extensions(tmp_path):
+    source, output = tmp_path / "input", tmp_path / "output.txt"
+    source.write_text("<h1>Visible</h1>", encoding="utf-8")
+    result = _run_cli(str(source), "--input-format", "HTML", str(output), "--output-format", "md")
+    assert result.returncode == 0, result.stderr
+    assert output.read_text(encoding="utf-8") == "# Visible\n"
+    assert _run_cli(str(source), str(output), "--output-format", "txt").returncode == 2
+
+
+def test_batch_preflights_name_collisions_and_existing_destinations(tmp_path):
+    first, second, collision = (tmp_path / name for name in ("first.md", "second.md", "FIRST.txt"))
+    first_output, second_output = tmp_path / "first.html", tmp_path / "second.html"
+    first.write_text("# First", encoding="utf-8")
+    second.write_text("# Second", encoding="utf-8")
+    collision.write_text("# Collision", encoding="utf-8")
+    args = ("--output-dir", str(tmp_path), "--output-format", "html", str(first))
+    assert b"Batch output name collision" in _run_cli(*args, str(collision)).stderr
+    second_output.write_text("sentinel", encoding="utf-8")
+    assert b"Batch output already exists" in _run_cli(*args, str(second)).stderr
+    assert not first_output.exists()
+    assert second_output.read_text(encoding="utf-8") == "sentinel"
+    second_output.unlink()
+
+    result = _run_cli(*args, str(second))
+    assert result.returncode == 0, result.stderr
+    assert "First" in first_output.read_text(encoding="utf-8")
+    assert "Second" in second_output.read_text(encoding="utf-8")
+
+
+def test_preview_and_conversion_share_validated_style_config(tmp_path):
+    config, source, output = (tmp_path / name for name in ("style.json", "input.md", "output.html"))
+    style = {
+        "template": {"fontFamily": "Arial", "fontSizePt": 12, "headingSizePt": 21},
+        "colorScheme": {"text": "#123456", "heading": "#234567", "accent": "#345678"},
+    }
+    config.write_text(json.dumps(style), encoding="utf-8")
+    source.write_text("# Heading", encoding="utf-8")
+    args = ("--config", str(config))
+    preview_args = ("--preview", "-", "--output-format", "html")
+    preview = _run_cli(*args, *preview_args)
+    assert preview.returncode == 0, preview.stderr
+    assert b"Theme preview" in preview.stdout
+    assert b"#234567" in preview.stdout
+    assert preview.stdout.startswith(b"<!doctype html>")
+    assert preview.stdout.endswith(b"</html>\n")
+    assert _run_cli(*args, str(source), str(output)).returncode == 0
+    assert "#234567" in output.read_text(encoding="utf-8")
+    style["template"]["fontSizePt"] = True
+    config.write_text(json.dumps(style), encoding="utf-8")
+    invalid = _run_cli(*args, *preview_args)
+    assert invalid.returncode == 2
+    assert b"fontSizePt must be a number" in invalid.stderr
+    assert invalid.stdout == b""
