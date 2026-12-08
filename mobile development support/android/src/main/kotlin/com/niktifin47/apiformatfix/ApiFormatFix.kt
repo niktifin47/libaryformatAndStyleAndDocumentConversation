@@ -27,6 +27,11 @@ import kotlin.math.roundToInt
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 
+private const val MAX_ZIP_COMPRESSION_RATIO = 900L
+private const val MAX_ZIP_ENTRIES = 10_000
+private const val MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024
+private const val MAX_XML_NESTING_DEPTH = 256
+
 /**
  * Caller-supplied limits on input bytes, extracted text, PDF pages, and archive expansion.
  * `null` leaves built-in safeguards in place. These limits are not a parser sandbox.
@@ -39,20 +44,24 @@ data class ResourceLimits(
     val maxTotalDecompressedBytes: Long? = null,
 ) {
     init {
-        require(maxInputBytes == null || maxInputBytes > 0) {
-            "maxInputBytes must be a positive integer or null."
+        if (maxInputBytes != null && maxInputBytes <= 0) {
+            throw InvalidOptionException("maxInputBytes must be a positive integer when set.")
         }
-        require(maxPdfPages == null || maxPdfPages > 0) {
-            "maxPdfPages must be a positive integer or null."
+        if (maxPdfPages != null && maxPdfPages <= 0) {
+            throw InvalidOptionException("maxPdfPages must be a positive integer when set.")
         }
-        require(maxTextChars == null || maxTextChars > 0) {
-            "maxTextChars must be a positive integer or null."
+        if (maxTextChars != null && maxTextChars <= 0) {
+            throw InvalidOptionException("maxTextChars must be a positive integer when set.")
         }
-        require(maxDecompressedBytes == null || maxDecompressedBytes > 0) {
-            "maxDecompressedBytes must be a positive integer or null."
+        if (maxDecompressedBytes != null && maxDecompressedBytes <= 0) {
+            throw InvalidOptionException(
+                "maxDecompressedBytes must be a positive integer when set.",
+            )
         }
-        require(maxTotalDecompressedBytes == null || maxTotalDecompressedBytes > 0) {
-            "maxTotalDecompressedBytes must be a positive integer or null."
+        if (maxTotalDecompressedBytes != null && maxTotalDecompressedBytes <= 0) {
+            throw InvalidOptionException(
+                "maxTotalDecompressedBytes must be a positive integer when set.",
+            )
         }
     }
 }
@@ -63,6 +72,12 @@ class ResourceLimitException(message: String) : IllegalArgumentException(message
 /** The input cannot be parsed, for example because a PDF is malformed or encrypted. */
 class DocumentParseException(message: String, cause: Throwable? = null) :
     IllegalArgumentException(message, cause)
+
+/** The requested input or output format is not supported on Android. */
+class UnsupportedFormatException(message: String) : IllegalArgumentException(message)
+
+/** A preset, color scheme, style value, or resource limit is invalid. */
+class InvalidOptionException(message: String) : IllegalArgumentException(message)
 
 /** An invisible or control character found in one extracted text block. */
 data class HiddenCharacterFinding(
@@ -207,11 +222,15 @@ object ApiFormatFix {
     ): String {
         val inputSuffix = normalizeSuffix(inputFormat)
         val outputSuffix = normalizeSuffix(outputFormat)
-        require(inputSuffix in textFormats) {
-            "Text input supports only .md, .cv, and .txt formats."
+        if (inputSuffix !in textFormats) {
+            throw UnsupportedFormatException(
+                "Text input supports only .md, .cv, and .txt formats.",
+            )
         }
-        require(outputSuffix in setOf(".md", ".cv", ".html")) {
-            "Text output supports only .md, .cv, and .html formats; use formatContent for DOCX/PDF."
+        if (outputSuffix !in setOf(".md", ".cv", ".html")) {
+            throw UnsupportedFormatException(
+                "Text output supports only .md, .cv, and .html formats; use formatContent for DOCX/PDF.",
+            )
         }
         val inputSize = inputData.toByteArray(Charsets.UTF_8).size.toLong()
         checkInputSize(inputSize, inputSuffix, resourceLimits)
@@ -235,8 +254,10 @@ object ApiFormatFix {
         resourceLimits: ResourceLimits? = null,
         removeHiddenCharacters: Boolean = false,
     ): ByteArray {
-        require(normalizeSuffix(inputFormat) in textFormats) {
-            "String input supports only .md, .cv, and .txt formats."
+        if (normalizeSuffix(inputFormat) !in textFormats) {
+            throw UnsupportedFormatException(
+                "String input supports only .md, .cv, and .txt formats.",
+            )
         }
         return formatContent(
             context,
@@ -262,8 +283,10 @@ object ApiFormatFix {
         resourceLimits: ResourceLimits? = null,
         removeHiddenCharacters: Boolean = false,
     ): ByteArray {
-        require(normalizeSuffix(inputFormat) in textFormats) {
-            "String input supports only .md, .cv, and .txt formats."
+        if (normalizeSuffix(inputFormat) !in textFormats) {
+            throw UnsupportedFormatException(
+                "String input supports only .md, .cv, and .txt formats.",
+            )
         }
         return formatContent(
             context,
@@ -335,11 +358,15 @@ object ApiFormatFix {
     ): ByteArray {
         val inputSuffix = normalizeSuffix(inputFormat)
         val outputSuffix = normalizeSuffix(outputFormat)
-        require(inputSuffix in supportedInputs) {
-            "Unsupported input format ${inputSuffix.ifEmpty { "(no extension)" }}."
+        if (inputSuffix !in supportedInputs) {
+            throw UnsupportedFormatException(
+                "Unsupported input format ${inputSuffix.ifEmpty { "(no extension)" }}.",
+            )
         }
-        require(outputSuffix in supportedOutputs) {
-            "Unsupported output format ${outputSuffix.ifEmpty { "(no extension)" }}."
+        if (outputSuffix !in supportedOutputs) {
+            throw UnsupportedFormatException(
+                "Unsupported output format ${outputSuffix.ifEmpty { "(no extension)" }}.",
+            )
         }
 
         var document = parseDocument(context, inputData, inputSuffix, resourceLimits)
@@ -373,8 +400,10 @@ object ApiFormatFix {
         resourceLimits: ResourceLimits? = null,
     ): List<HiddenCharacterFinding> {
         val suffix = normalizeSuffix(inputFormat)
-        require(suffix in textFormats) {
-            "Text input supports only .md, .cv, and .txt formats."
+        if (suffix !in textFormats) {
+            throw UnsupportedFormatException(
+                "Text input supports only .md, .cv, and .txt formats.",
+            )
         }
         checkInputSize(inputData.toByteArray(Charsets.UTF_8).size.toLong(), suffix, resourceLimits)
         val document = parseMarkdown(inputData)
@@ -391,8 +420,10 @@ object ApiFormatFix {
         resourceLimits: ResourceLimits? = null,
     ): List<HiddenCharacterFinding> {
         val suffix = normalizeSuffix(inputFormat)
-        require(suffix in textFormats) {
-            "String input supports only .md, .cv, and .txt formats."
+        if (suffix !in textFormats) {
+            throw UnsupportedFormatException(
+                "String input supports only .md, .cv, and .txt formats.",
+            )
         }
         return inspectContent(
             context,
@@ -411,8 +442,10 @@ object ApiFormatFix {
         resourceLimits: ResourceLimits? = null,
     ): List<HiddenCharacterFinding> {
         val suffix = normalizeSuffix(inputFormat)
-        require(suffix in supportedInputs) {
-            "Unsupported input format ${suffix.ifEmpty { "(no extension)" }}."
+        if (suffix !in supportedInputs) {
+            throw UnsupportedFormatException(
+                "Unsupported input format ${suffix.ifEmpty { "(no extension)" }}.",
+            )
         }
         return inspectDocument(parseDocument(context, inputData, suffix, resourceLimits))
     }
@@ -513,11 +546,11 @@ object ApiFormatFix {
     }
 
     private fun resolveStyle(preset: String, colorScheme: String?): DocumentStyle {
-        val template = templates[preset] ?: throw IllegalArgumentException(
+        val template = templates[preset] ?: throw InvalidOptionException(
             "Unknown preset '$preset'. Choose from: ${templates.keys.joinToString()}",
         )
         val colors = colorSchemes[colorScheme ?: template.colorScheme]
-            ?: throw IllegalArgumentException(
+            ?: throw InvalidOptionException(
                 "Unknown color scheme '${colorScheme ?: template.colorScheme}'. " +
                     "Choose from: ${colorSchemes.keys.joinToString()}",
             )
@@ -528,27 +561,33 @@ object ApiFormatFix {
         template: FormatTemplate,
         colors: FormatColorScheme?,
     ): DocumentStyle {
-        require(fontPattern.matches(template.fontFamily)) { "Invalid font family." }
-        require(template.fontSizePt.isFinite() && template.fontSizePt > 0) {
-            "Font size must be a positive finite number."
+        if (!fontPattern.matches(template.fontFamily)) {
+            throw InvalidOptionException("Invalid font family.")
         }
-        require(template.headingSizePt.isFinite() && template.headingSizePt > 0) {
-            "Heading size must be a positive finite number."
+        if (!template.fontSizePt.isFinite() || template.fontSizePt <= 0) {
+            throw InvalidOptionException("Font size must be a positive finite number.")
+        }
+        if (!template.headingSizePt.isFinite() || template.headingSizePt <= 0) {
+            throw InvalidOptionException("Heading size must be a positive finite number.")
         }
         val selectedColors = colors ?: colorSchemes[template.colorScheme]
-            ?: throw IllegalArgumentException(
+            ?: throw InvalidOptionException(
                 "Unknown color scheme '${template.colorScheme}'. " +
                     "Choose from: ${colorSchemes.keys.joinToString()}",
             )
-        require(
-            listOf(
+        if (
+            !listOf(
                 selectedColors.text,
                 selectedColors.heading,
                 selectedColors.accent,
                 selectedColors.background,
             )
-                .all(colorPattern::matches),
-        ) { "Color values must be six-digit hexadecimal colors, such as #17365d." }
+                .all(colorPattern::matches)
+        ) {
+            throw InvalidOptionException(
+                "Color values must be six-digit hexadecimal colors, such as #17365d.",
+            )
+        }
         return DocumentStyle(template, selectedColors)
     }
 
@@ -700,7 +739,7 @@ ${output.joinToString("\n")}
     }
 
     private fun parseDocx(data: ByteArray, limits: ResourceLimits?): List<DocumentBlock> {
-        requireZipEndRecord(data)
+        validateZipDirectory(data)
         var documentXml: ByteArray? = null
         var numberingXml: ByteArray? = null
         var totalDecompressedBytes = 0L
@@ -711,15 +750,16 @@ ${output.joinToString("\n")}
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     if (++entryCount > MAX_ZIP_ENTRIES) throw zipEntryLimit()
-                    val retain =
-                        entry.name == "word/document.xml" || entry.name == "word/numbering.xml"
+                    val retained = entry.name == "word/document.xml" ||
+                        entry.name == "word/numbering.xml"
+                    val sizeLimited = retained || entry.name == "word/styles.xml"
                     if (totalLimit != null) {
                         val (contents, entrySize) = readEntry(
                             zip,
-                            if (retain) limits?.maxDecompressedBytes else null,
+                            if (sizeLimited) limits?.maxDecompressedBytes else null,
                             totalLimit,
                             totalDecompressedBytes,
-                            retain,
+                            retained,
                         )
                         totalDecompressedBytes += entrySize
                         when (entry.name) {
@@ -732,6 +772,8 @@ ${output.joinToString("\n")}
                                 documentXml = readEntry(zip, limits?.maxDecompressedBytes).first
                             "word/numbering.xml" ->
                                 numberingXml = readEntry(zip, limits?.maxDecompressedBytes).first
+                            "word/styles.xml" ->
+                                readEntry(zip, limits?.maxDecompressedBytes, retain = false)
                         }
                     }
                 }
@@ -765,50 +807,53 @@ ${output.joinToString("\n")}
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
-                        "p" -> {
-                            insideParagraph = true
-                            runDepth = 0
-                            deletedDepth = 0
-                            hasNumbering = false
-                            numId = null
-                            numberingLevel = 0
-                            paragraphStyle = ""
-                            paragraphText = StringBuilder()
-                        }
-                        "r" -> if (insideParagraph && deletedDepth == 0) runDepth = parser.depth
-                        "del" -> if (insideParagraph) {
-                            runDepth = 0
-                            deletedDepth = parser.depth
-                        }
-                        "pStyle" -> if (insideParagraph) {
-                            paragraphStyle = parser.getAttributeValue(WORD_NAMESPACE, "val")
-                                ?: parser.getAttributeValue(null, "val")
-                                ?: ""
-                        }
-                        "numPr" -> if (insideParagraph) hasNumbering = true
-                        "numId" -> if (insideParagraph) {
-                            numId = parser.getAttributeValue(WORD_NAMESPACE, "val")
-                                ?: parser.getAttributeValue(null, "val")
-                        }
-                        "ilvl" -> if (insideParagraph) {
-                            val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
-                                ?: parser.getAttributeValue(null, "val")
-                            numberingLevel = value?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
-                        }
-                        "t" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
-                            appendParagraphText(parser.nextText())
-                        }
-                        "tab", "ptab" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
-                            appendParagraphText("\t")
-                        }
-                        "br" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
-                            val type = parser.getAttributeValue(WORD_NAMESPACE, "type")
-                                ?: parser.getAttributeValue(null, "type")
-                            if (type == null || type == "textWrapping") appendParagraphText("\n")
-                        }
-                        "cr" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
-                            appendParagraphText("\n")
+                    XmlPullParser.START_TAG -> {
+                        checkXmlDepth(parser)
+                        when (parser.name) {
+                            "p" -> {
+                                insideParagraph = true
+                                runDepth = 0
+                                deletedDepth = 0
+                                hasNumbering = false
+                                numId = null
+                                numberingLevel = 0
+                                paragraphStyle = ""
+                                paragraphText = StringBuilder()
+                            }
+                            "r" -> if (insideParagraph && deletedDepth == 0) runDepth = parser.depth
+                            "del" -> if (insideParagraph) {
+                                runDepth = 0
+                                deletedDepth = parser.depth
+                            }
+                            "pStyle" -> if (insideParagraph) {
+                                paragraphStyle = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                    ?: parser.getAttributeValue(null, "val")
+                                    ?: ""
+                            }
+                            "numPr" -> if (insideParagraph) hasNumbering = true
+                            "numId" -> if (insideParagraph) {
+                                numId = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                    ?: parser.getAttributeValue(null, "val")
+                            }
+                            "ilvl" -> if (insideParagraph) {
+                                val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                    ?: parser.getAttributeValue(null, "val")
+                                numberingLevel = value?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
+                            }
+                            "t" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                                appendParagraphText(parser.nextText())
+                            }
+                            "tab", "ptab" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                                appendParagraphText("\t")
+                            }
+                            "br" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                                val type = parser.getAttributeValue(WORD_NAMESPACE, "type")
+                                    ?: parser.getAttributeValue(null, "type")
+                                if (type == null || type == "textWrapping") appendParagraphText("\n")
+                            }
+                            "cr" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                                appendParagraphText("\n")
+                            }
                         }
                     }
                     XmlPullParser.END_TAG -> when {
@@ -880,55 +925,60 @@ ${output.joinToString("\n")}
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
-                    XmlPullParser.START_TAG -> when (parser.name) {
-                        "abstractNum" -> abstractId = parser.getAttributeValue(
-                            WORD_NAMESPACE,
-                            "abstractNumId",
-                        ) ?: parser.getAttributeValue(null, "abstractNumId")
-                        "num" -> {
-                            numberId = parser.getAttributeValue(WORD_NAMESPACE, "numId")
-                                ?: parser.getAttributeValue(null, "numId")
-                            numberId?.let { numbers[it] = NumberingList() }
-                            overrideLevel = null
-                        }
-                        "abstractNumId" -> if (numberId != null) {
-                            numbers[numberId]?.abstractId = parser.getAttributeValue(
-                                WORD_NAMESPACE,
-                                "val",
-                            ) ?: parser.getAttributeValue(null, "val")
-                        }
-                        "lvlOverride" -> if (numberId != null) {
-                            val value = parser.getAttributeValue(WORD_NAMESPACE, "ilvl")
-                                ?: parser.getAttributeValue(null, "ilvl")
-                            overrideLevel = value?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
-                        }
-                        "lvl" -> {
-                            val value = parser.getAttributeValue(WORD_NAMESPACE, "ilvl")
-                                ?: parser.getAttributeValue(null, "ilvl")
-                            levelIndex = value?.toIntOrNull()?.takeIf { it >= 0 } ?: overrideLevel ?: 0
-                            levelKind = null
-                            levelStart = null
-                            levelIsOverride = overrideLevel != null
-                        }
-                        "numFmt" -> if (levelIndex != null) {
-                            levelKind = parser.getAttributeValue(WORD_NAMESPACE, "val")
-                                ?: parser.getAttributeValue(null, "val")
-                        }
-                        "start" -> if (levelIndex != null) {
-                            val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
-                                ?: parser.getAttributeValue(null, "val")
-                            levelStart = value?.toIntOrNull()?.takeIf { it > 0 } ?: 1
-                        }
-                        "startOverride" -> if (numberId != null && overrideLevel != null) {
-                            val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
-                                ?: parser.getAttributeValue(null, "val")
-                            val start = value?.toIntOrNull()?.takeIf { it > 0 } ?: 1
-                            val current = numbers[numberId]?.overrides?.get(overrideLevel)
-                                ?: NumberingOverride()
-                            numbers[numberId]?.overrides?.set(
-                                overrideLevel!!,
-                                current.copy(start = start),
-                            )
+                    XmlPullParser.START_TAG -> {
+                        checkXmlDepth(parser)
+                        when (parser.name) {
+                            "abstractNum" -> {
+                                abstractId = parser.getAttributeValue(
+                                    WORD_NAMESPACE,
+                                    "abstractNumId",
+                                ) ?: parser.getAttributeValue(null, "abstractNumId")
+                            }
+                            "num" -> {
+                                numberId = parser.getAttributeValue(WORD_NAMESPACE, "numId")
+                                    ?: parser.getAttributeValue(null, "numId")
+                                numberId?.let { numbers[it] = NumberingList() }
+                                overrideLevel = null
+                            }
+                            "abstractNumId" -> if (numberId != null) {
+                                numbers[numberId]?.abstractId = parser.getAttributeValue(
+                                    WORD_NAMESPACE,
+                                    "val",
+                                ) ?: parser.getAttributeValue(null, "val")
+                            }
+                            "lvlOverride" -> if (numberId != null) {
+                                val value = parser.getAttributeValue(WORD_NAMESPACE, "ilvl")
+                                    ?: parser.getAttributeValue(null, "ilvl")
+                                overrideLevel = value?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
+                            }
+                            "lvl" -> {
+                                val value = parser.getAttributeValue(WORD_NAMESPACE, "ilvl")
+                                    ?: parser.getAttributeValue(null, "ilvl")
+                                levelIndex = value?.toIntOrNull()?.takeIf { it >= 0 } ?: overrideLevel ?: 0
+                                levelKind = null
+                                levelStart = null
+                                levelIsOverride = overrideLevel != null
+                            }
+                            "numFmt" -> if (levelIndex != null) {
+                                levelKind = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                    ?: parser.getAttributeValue(null, "val")
+                            }
+                            "start" -> if (levelIndex != null) {
+                                val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                    ?: parser.getAttributeValue(null, "val")
+                                levelStart = value?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+                            }
+                            "startOverride" -> if (numberId != null && overrideLevel != null) {
+                                val value = parser.getAttributeValue(WORD_NAMESPACE, "val")
+                                    ?: parser.getAttributeValue(null, "val")
+                                val start = value?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+                                val current = numbers[numberId]?.overrides?.get(overrideLevel)
+                                    ?: NumberingOverride()
+                                numbers[numberId]?.overrides?.set(
+                                    overrideLevel!!,
+                                    current.copy(start = start),
+                                )
+                            }
                         }
                     }
                     XmlPullParser.END_TAG -> when (parser.name) {
@@ -986,7 +1036,12 @@ ${output.joinToString("\n")}
         return resolved
     }
 
-    private fun requireZipEndRecord(data: ByteArray) {
+    private fun validateZipDirectory(data: ByteArray) {
+        if (data.size < 22) {
+            throw DocumentParseException(
+                "Could not read DOCX document: truncated ZIP archive (missing end record).",
+            )
+        }
         val lastPossibleOffset = data.size - 22
         val firstPossibleOffset = maxOf(0, lastPossibleOffset - 0xffff)
         var endOffset = -1
@@ -1002,6 +1057,13 @@ ${output.joinToString("\n")}
             throw DocumentParseException(
                 "Could not read DOCX document: truncated ZIP archive (missing end record).",
             )
+        }
+        if (
+            readZipUInt16(data, endOffset + 4) != 0 ||
+            readZipUInt16(data, endOffset + 6) != 0 ||
+            readZipUInt16(data, endOffset + 8) != readZipUInt16(data, endOffset + 10)
+        ) {
+            throw DocumentParseException("Could not read DOCX document: multi-disk ZIP is unsupported.")
         }
 
         var entryCount = readZipUInt16(data, endOffset + 10)
@@ -1074,8 +1136,9 @@ ${output.joinToString("\n")}
                     "Could not read DOCX document: malformed ZIP central directory.",
                 )
             }
+            val nameLength = readZipUInt16(data, offset + 28)
             val recordSize =
-                46 + readZipUInt16(data, offset + 28) +
+                46 + nameLength +
                     readZipUInt16(data, offset + 30) +
                     readZipUInt16(data, offset + 32)
             val nextOffset = offset.toLong() + recordSize
@@ -1084,6 +1147,7 @@ ${output.joinToString("\n")}
                     "Could not read DOCX document: truncated ZIP central directory.",
                 )
             }
+            checkZipCompressionRatio(data, offset, nameLength)
             offset = nextOffset.toInt()
             actualEntries++
             if (actualEntries > MAX_ZIP_ENTRIES) throw zipEntryLimit()
@@ -1091,6 +1155,35 @@ ${output.joinToString("\n")}
         if (offset != directoryEnd || actualEntries != entryCount) {
             throw DocumentParseException(
                 "Could not read DOCX document: inconsistent ZIP central directory.",
+            )
+        }
+    }
+
+    private fun checkZipCompressionRatio(data: ByteArray, offset: Int, nameLength: Int) {
+        val compressedSize = readZipUInt32(data, offset + 20)
+        val uncompressedSize = readZipUInt32(data, offset + 24)
+        if (compressedSize == 0xffffffffL || uncompressedSize == 0xffffffffL) {
+            throw ResourceLimitException(
+                "DOCX ZIP64 entries cannot be checked against the maximum compression ratio.",
+            )
+        }
+        if (
+            uncompressedSize > 0 &&
+            (compressedSize == 0L || uncompressedSize > compressedSize * MAX_ZIP_COMPRESSION_RATIO)
+        ) {
+            val name = String(data, offset + 46, nameLength, Charsets.UTF_8)
+            throw ResourceLimitException(
+                "DOCX part $name exceeds the maximum ZIP compression ratio " +
+                    "($MAX_ZIP_COMPRESSION_RATIO:1).",
+            )
+        }
+    }
+
+    private fun checkXmlDepth(parser: XmlPullParser) {
+        if (parser.depth > MAX_XML_NESTING_DEPTH) {
+            throw DocumentParseException(
+                "Could not read DOCX document: XML nesting is deeper than " +
+                    "$MAX_XML_NESTING_DEPTH levels.",
             )
         }
     }

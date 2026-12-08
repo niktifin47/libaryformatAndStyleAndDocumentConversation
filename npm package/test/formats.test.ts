@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,8 +11,10 @@ import { SaxesParser } from "saxes";
 
 import {
   DocumentParseError,
+  InvalidOptionError,
   MissingDependencyError,
   ResourceLimitError,
+  getFormatCapabilities,
   formatContent,
   formatFile,
 } from "../src/index.ts";
@@ -25,11 +27,124 @@ const run = (text: string, extra = ""): string => `<w:r>${extra}<w:t xml:space="
 const paragraph = (inner: string, properties = ""): string =>
   `<w:p>${properties && `<w:pPr>${properties}</w:pPr>`}${inner}</w:p>`;
 
+interface HostileInputs {
+  readonly maxZipCompressionRatio: number;
+  readonly compressionPayloadRepeat: number;
+  readonly maxXmlNestingDepth: number;
+  readonly xmlNestingDepth: number;
+  readonly maxHtmlNestingDepth: number;
+  readonly htmlNestingDepth: number;
+  readonly maxRtfGroupDepth: number;
+  readonly rtfGroupDepth: number;
+  readonly maxRtfControlWordLength: number;
+  readonly overlongRtfControlWord: string;
+  readonly pdfStressPageCount: number;
+  readonly pdfStressTextCharsPerPage: number;
+}
+
+interface CrossPlatformContract {
+  readonly conversions: readonly {
+    readonly name: string;
+    readonly inputFormat: string;
+    readonly outputFormat: string;
+    readonly input: string;
+    readonly expected: string;
+  }[];
+  readonly sharedCapabilities: readonly {
+    readonly extension: string;
+    readonly canRead: boolean;
+    readonly canWrite: boolean;
+  }[];
+  readonly resourceLimits: readonly {
+    readonly pythonName: string;
+    readonly nodeName:
+      | "maxInputBytes"
+      | "maxPdfPages"
+      | "maxTextChars"
+      | "maxDecompressedBytes"
+      | "maxTotalDecompressedBytes";
+    readonly unit: string;
+  }[];
+  readonly rtfCases: readonly {
+    readonly name: string;
+    readonly input: string;
+    readonly expected: string;
+  }[];
+  readonly androidExcludedInputs: readonly string[];
+}
+
+async function hostileInputs(): Promise<HostileInputs> {
+  const contents = await readFile(
+    fileURLToPath(new URL("../../test-fixtures/hostile-inputs.json", import.meta.url)),
+    "utf8",
+  );
+  return JSON.parse(contents) as HostileInputs;
+}
+
+async function crossPlatformContract(): Promise<CrossPlatformContract> {
+  const contents = await readFile(
+    fileURLToPath(new URL("../../test-fixtures/cross-platform-contract.json", import.meta.url)),
+    "utf8",
+  );
+  return JSON.parse(contents) as CrossPlatformContract;
+}
+
 async function elapsed(operation: () => Promise<unknown>): Promise<number> {
   const started = performance.now();
   await operation().catch(() => undefined);
   return performance.now() - started;
 }
+
+test("shared conversion fixtures match expected Markdown", async () => {
+  const contract = await crossPlatformContract();
+
+  for (const fixture of contract.conversions) {
+    assert.equal(
+      await formatContent(fixture.input, fixture.inputFormat, fixture.outputFormat),
+      fixture.expected,
+      fixture.name,
+    );
+  }
+});
+
+test("shared format capabilities match the cross-platform contract", async () => {
+  const contract = await crossPlatformContract();
+  const capabilities = getFormatCapabilities();
+
+  for (const expected of contract.sharedCapabilities) {
+    const actual = capabilities[expected.extension];
+    assert.ok(actual, `Missing capability for ${expected.extension}`);
+    assert.equal(actual.canRead, expected.canRead, expected.extension);
+    assert.equal(actual.canWrite, expected.canWrite, expected.extension);
+  }
+});
+
+test("resource-limit fields reject invalid values with aligned messages", async () => {
+  const contract = await crossPlatformContract();
+
+  for (const field of contract.resourceLimits) {
+    await assert.rejects(
+      formatContent("text", ".md", ".md", {
+        resourceLimits: { [field.nodeName]: 0 },
+      }),
+      (error) =>
+        error instanceof InvalidOptionError &&
+        error.message === `${field.nodeName} must be a positive integer when set.`,
+    );
+  }
+});
+
+test("RTF paragraph and unknown-codepage behavior matches Python", async () => {
+  const contract = await crossPlatformContract();
+
+  for (const fixture of contract.rtfCases) {
+    assert.equal(
+      await formatContent(encode(fixture.input), ".rtf", ".md"),
+      fixture.expected,
+      fixture.name,
+    );
+  }
+});
 
 // --- DOCX ---
 
@@ -242,7 +357,8 @@ test("malformed DOCX files have concise format errors", async () => {
 });
 
 test("deeply nested XML is rejected quickly instead of parsing in quadratic time", async () => {
-  const depth = 100_000;
+  const corpus = await hostileInputs();
+  const depth = corpus.xmlNestingDepth;
   const nestedDocx = docx("<w:p>".repeat(depth) + "</w:p>".repeat(depth));
   const nestedOdt = odt("<text:span>".repeat(depth) + "</text:span>".repeat(depth));
 
@@ -250,13 +366,78 @@ test("deeply nested XML is rejected quickly instead of parsing in quadratic time
     const time = await elapsed(() =>
       assert.rejects(
         formatContent(bytes, format, ".md"),
-        (error) => error instanceof DocumentParseError && /nesting is deeper than 256 levels/.test(error.message),
+        (error) =>
+          error instanceof DocumentParseError &&
+          error.message.includes(`nesting is deeper than ${corpus.maxXmlNestingDepth} levels`),
       ),
     );
-    assert.ok(time < 2000, `${format} took ${time} ms`);
+    assert.ok(time < 1000, `${format} took ${time} ms`);
   }
   const allowed = docx("<w:p>".repeat(200) + run("deep") + "</w:p>".repeat(200));
   assert.equal(await formatContent(allowed, ".docx", ".md"), "deep\n");
+});
+
+test("ZIP compression ratios are bounded using the shared hostile-input corpus", async () => {
+  const corpus = await hostileInputs();
+  const entries = Object.fromEntries(
+    Object.entries(unzipSync(docx(paragraph(run("safe"))))).map(([name, bytes]) => [
+      name,
+      strFromU8(bytes),
+    ]),
+  );
+  entries["custom/payload.bin"] = "A".repeat(corpus.compressionPayloadRepeat);
+  const bytes = zip(entries);
+
+  const time = await elapsed(() =>
+    assert.rejects(
+      formatContent(bytes, ".docx", ".md"),
+      (error) =>
+        error instanceof ResourceLimitError &&
+        error.message.includes(`maximum ZIP compression ratio (${corpus.maxZipCompressionRatio}:1)`),
+    ),
+  );
+  assert.ok(time < 1000, `ZIP ratio check took ${time} ms`);
+});
+
+test("HTML nesting is capped and valid boundary-depth input remains accepted", async () => {
+  const corpus = await hostileInputs();
+  const allowedDepth = corpus.maxHtmlNestingDepth;
+  const rejectedDepth = corpus.htmlNestingDepth;
+  assert.equal(
+    (await formatContent("<x>".repeat(allowedDepth) + "ok" + "</x>".repeat(allowedDepth), ".html", ".md"))
+      .trim(),
+    "ok",
+  );
+  const time = await elapsed(() =>
+    assert.rejects(
+      formatContent(
+        "<x>".repeat(rejectedDepth) + "deep" + "</x>".repeat(rejectedDepth),
+        ".html",
+        ".md",
+      ),
+      (error) =>
+        error instanceof DocumentParseError &&
+        error.message.includes(`deeper than ${allowedDepth} levels`),
+    ),
+  );
+  assert.ok(time < 1000, `HTML depth check took ${time} ms`);
+});
+
+test("HTML and RTF readers handle deterministic fuzz inputs", async () => {
+  const alphabet = "abc XYZ 012<> &";
+  const tags = ["div", "span", "p", "strong", "script"];
+  let state = 1305;
+  const next = (maximum: number): number => {
+    state = (state * 48271) % 0x7fffffff;
+    return state % maximum;
+  };
+  for (let iteration = 0; iteration < 100; iteration++) {
+    const text = Array.from({ length: 1 + next(80) }, () => alphabet[next(alphabet.length)]).join("");
+    const tag = tags[next(tags.length)];
+    assert.equal(typeof (await formatContent(`<${tag}>${text}</${tag}>`, ".html", ".md")), "string");
+    const rtf = encode(`{\\rtf1 {\\b ${text}}\\par}`);
+    assert.equal(typeof (await formatContent(rtf, ".rtf", ".md")), "string");
+  }
 });
 
 test("extracted text and decompressed size limits apply to DOCX", async () => {
@@ -455,7 +636,7 @@ test("RTF input extracts text and drops formatting and metadata groups", async (
       ".rtf",
       ".md",
     ),
-    "First\n\nSecond {braced} \\ € é\n",
+    "First Second {braced} \\ € é\n",
   );
 });
 
@@ -490,6 +671,17 @@ test("RTF input ignores control words that match Object.prototype names", async 
     await formatContent(encode("{\\rtf1\\ansi Hello \\constructor \\CONSTRUCTOR world}"), ".rtf", ".md"),
     "Hello world\n",
   );
+});
+
+test("RTF group depth and control-word length are bounded by the shared corpus", async () => {
+  const corpus = await hostileInputs();
+  const nested = encode(
+    `{\\rtf1${"{".repeat(corpus.rtfGroupDepth - 1)}text${"}".repeat(corpus.rtfGroupDepth)}}`,
+  );
+  const overlong = encode(`{\\rtf1\\${corpus.overlongRtfControlWord} text}`);
+
+  await assert.rejects(formatContent(nested, ".rtf", ".md"), ResourceLimitError);
+  await assert.rejects(formatContent(overlong, ".rtf", ".md"), ResourceLimitError);
 });
 
 test("RTF input with long whitespace runs is parsed in linear time", async () => {

@@ -2,10 +2,28 @@ import re
 from html.parser import HTMLParser
 from typing import ClassVar
 
+from .errors import DocumentParseError
 from .models import Document, DocumentBlock
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _LIST_ITEM = re.compile(r"^\s*(?P<marker>[-*+]|\d+[.)])\s+(?P<text>.+?)\s*$")
+_MAX_HTML_DEPTH = 512
+_VOID_HTML_TAGS = {
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr",
+}
 
 
 def parse_markdown(text: str) -> Document:
@@ -70,8 +88,16 @@ class _HTMLTextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self.ignored_depth = 0
+        self.depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in _VOID_HTML_TAGS:
+            self.depth += 1
+            if self.depth > _MAX_HTML_DEPTH:
+                raise DocumentParseError(
+                    "Could not read HTML document: element nesting is deeper than "
+                    f"{_MAX_HTML_DEPTH} levels."
+                )
         if tag in {"script", "style", "template", "head"}:
             self.ignored_depth += 1
         elif not self.ignored_depth and re.fullmatch(r"h[1-6]", tag):
@@ -84,6 +110,8 @@ class _HTMLTextExtractor(HTMLParser):
             self.ignored_depth -= 1
         elif not self.ignored_depth and tag in self._BLOCK_TAGS:
             self.parts.append("\n")
+        if tag not in _VOID_HTML_TAGS and self.depth:
+            self.depth -= 1
 
     def handle_data(self, data: str) -> None:
         if not self.ignored_depth:

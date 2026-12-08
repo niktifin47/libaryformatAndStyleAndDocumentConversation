@@ -14,6 +14,7 @@ const ZIP64_END_SIGNATURE = 0x06064b50;
 const ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
 const ZIP_CENTRAL_FILE_SIGNATURE = 0x02014b50;
 const ZIP_CENTRAL_SIGNATURE_SIGNATURE = 0x05054b50;
+const MAX_ZIP_COMPRESSION_RATIO = 900;
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -137,6 +138,15 @@ export function readZipEntries(
     checkZipDirectory(data, format);
     const files = unzipSync(data, {
       filter(file) {
+        if (
+          file.originalSize > 0 &&
+          (file.size === 0 || file.originalSize > file.size * MAX_ZIP_COMPRESSION_RATIO)
+        ) {
+          throw new ResourceLimitError(
+            `${format} part ${file.name} exceeds the maximum ZIP compression ratio ` +
+              `(${MAX_ZIP_COMPRESSION_RATIO}:1).`,
+          );
+        }
         if (totalLimit !== undefined) {
           if (file.originalSize > totalLimit - declaredTotal) {
             throw new ResourceLimitError(

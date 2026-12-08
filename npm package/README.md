@@ -125,7 +125,7 @@ continues to accept named schemes only.
 
 ### Errors
 
-All library errors extend `ApiFormatFixError`: `DocumentParseError` (malformed or encrypted input), `ResourceLimitError`, `UnsupportedFormatError`, `InvalidOptionError`, and `MissingDependencyError`. Passing the wrong input type throws a `TypeError`.
+All library errors extend `ApiFormatFixError`: `DocumentParseError` (malformed or encrypted input), `ResourceLimitError`, `UnsupportedFormatError`, `InvalidOptionError`, and `MissingDependencyError`. Passing the wrong input type throws a `TypeError`. See the repository's [cross-platform error mapping](../README.md#errors) for the matching Python and Kotlin exception types.
 
 ## Safety limits
 
@@ -137,7 +137,7 @@ await formatFile("input.pdf", "output.html", {
 });
 ```
 
-All configurable limits are unset by default. DOCX and ODT ZIP archives are always rejected if they contain more than 10,000 entries or have a central directory larger than 16 MiB. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, `maxDecompressedBytes` bounds each XML part read independently (`word/document.xml`, `word/styles.xml`, and `word/numbering.xml` in DOCX, or `content.xml` in ODT), and `maxTotalDecompressedBytes` bounds the declared decompressed size of all ZIP entries in a DOCX or ODT archive. Independently of those limits, XML nested deeper than 256 levels (DOCX/ODT) and HTML nested deeper than 512 elements are rejected with a `DocumentParseError`, because deeper documents make the parsers quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, so isolate processing of hostile files with process-level limits. The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
+All configurable limits are unset by default. `maxTextChars` counts Unicode code points, `maxInputBytes` counts UTF-8 bytes for string input, `maxDecompressedBytes` bounds each XML part read independently (`word/document.xml`, `word/styles.xml`, and `word/numbering.xml` in DOCX, or `content.xml` in ODT), and `maxTotalDecompressedBytes` bounds the declared decompressed size of all ZIP entries in a DOCX or ODT archive. ZIP archives with more than 10,000 entries, a central directory larger than 16 MiB, or any entry compressed at a ratio above 900:1 are rejected with `ResourceLimitError`. XML nested deeper than 256 levels (DOCX/ODT), HTML nested deeper than 512 elements, and RTF nested deeper than 256 groups or with control words longer than 32 characters are rejected. Deeper markup can make parser work quadratic. Limits are not a parser sandbox: PDF parsing in particular is not bounded in memory or time, and page/text limits are checked only after the PDF parser opens the file. Isolate processing of hostile PDFs with OS-level process limits; see [the security notes](../docs/SECURITY.md). The library uses the paths you give it, so constrain untrusted paths before calling. This is a review aid, not malware detection.
 
 ## Differences from the Python package
 
@@ -146,7 +146,7 @@ The formats, presets, palettes, safety scan, and error behavior match the Python
 - The API is asynchronous and uses `camelCase` names and an options object.
 - DOCX and ODT are read and DOCX is written without extra packages; only PDF needs optional packages (`pdfkit` to write, `pdfjs-dist` to read).
 - HTML is tokenized by `htmlparser2`, so `<br>` is always a single line break and malformed nesting follows HTML5 implied-close rules.
-- RTF `\par` separates paragraphs (Python merges consecutive paragraphs), and RTF code pages that Node's `TextDecoder` does not know (for example 437 and 850) fall back to Windows-1252.
+- RTF `\par` behavior merges consecutive paragraphs as in Python. Unknown declared code pages fall back to Windows-1252.
 - DOCX numbering definitions preserve ordered versus bulleted list type; separate numbering instances are represented in HTML, DOCX, and PDF output and by explicit numeric markers in Markdown. Nested list levels are flattened. Text inside DOCX tables is extracted as separate paragraphs, and separate ordered lists in DOCX output retain their start value (defaulting to 1).
 - Characters XML or the built-in PDF fonts cannot represent are replaced (`U+FFFD` in DOCX, `?` in PDF).
 - `maxDecompressedBytes` is an additional limit.

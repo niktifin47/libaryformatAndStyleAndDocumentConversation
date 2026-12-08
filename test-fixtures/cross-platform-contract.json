@@ -1,0 +1,45 @@
+{
+  "conversions": [
+    {
+      "name": "markdown structure",
+      "inputFormat": ".md",
+      "outputFormat": ".md",
+      "input": "# Summary\n\nBody text.\n\n- First item\n- Second item",
+      "expected": "# Summary\n\nBody text.\n\n- First item\n- Second item\n"
+    },
+    {
+      "name": "UTF-8 Markdown text",
+      "inputFormat": ".md",
+      "outputFormat": ".md",
+      "input": "A résumé for API consumers.",
+      "expected": "A résumé for API consumers.\n"
+    }
+  ],
+  "rtfCases": [
+    {
+      "name": "consecutive paragraph controls",
+      "input": "{\\rtf1 First\\par Second\\par Third}",
+      "expected": "First Second Third\n"
+    },
+    {
+      "name": "unknown code page falls back to Windows-1252",
+      "input": "{\\rtf1\\ansi\\ansicpg999999 \\'82}",
+      "expected": "‚\n"
+    }
+  ],
+  "sharedCapabilities": [
+    { "extension": ".md", "canRead": true, "canWrite": true },
+    { "extension": ".cv", "canRead": true, "canWrite": true },
+    { "extension": ".txt", "canRead": true, "canWrite": false },
+    { "extension": ".docx", "canRead": true, "canWrite": true },
+    { "extension": ".pdf", "canRead": true, "canWrite": true }
+  ],
+  "resourceLimits": [
+    { "pythonName": "max_input_bytes", "nodeName": "maxInputBytes", "unit": "bytes" },
+    { "pythonName": "max_pdf_pages", "nodeName": "maxPdfPages", "unit": "pages" },
+    { "pythonName": "max_text_chars", "nodeName": "maxTextChars", "unit": "Unicode code points" },
+    { "pythonName": "max_decompressed_bytes", "nodeName": "maxDecompressedBytes", "unit": "bytes per XML part" },
+    { "pythonName": "max_total_decompressed_bytes", "nodeName": "maxTotalDecompressedBytes", "unit": "bytes per archive" }
+  ],
+  "androidExcludedInputs": [".html", ".rtf", ".odt", ".rst", ".tex"]
+}

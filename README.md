@@ -52,7 +52,7 @@ format_file(
 
 The `.cv` extension is treated as Markdown text, so headings and lists can be used in a CV source file.
 `format_file` uses the paths supplied by the caller, including absolute paths outside the current working directory. Applications that accept paths from untrusted users should validate and constrain them to an allowed directory before calling the library.
-For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, and `--max-total-decompressed-bytes` options can reject oversized input or extraction. `max_decompressed_bytes` caps each DOCX/ODT XML package part, while `max_total_decompressed_bytes` caps the sum of all ZIP entries. DOCX and ODT ZIP archives are also always rejected if they contain more than 10,000 entries or have a central directory larger than 16 MiB. Limits are not a parser sandbox and do not guarantee bounded intermediate memory for every third-party parser; impose process-level CPU/memory limits for hostile files.
+For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, and `--max-total-decompressed-bytes` options can reject oversized input or extraction. `max_decompressed_bytes` caps each DOCX/ODT XML package part, while `max_total_decompressed_bytes` caps the sum of all ZIP entries. ZIP archives with more than 10,000 entries, a central directory larger than 16 MiB, or a per-entry compression ratio above 900:1 are rejected. DOCX/ODT XML nesting is capped at 256 levels, HTML at 512 elements, and Python/npm RTF at 256 nested groups and 32-character control words. These are guardrails, not a parser sandbox; PDF page/text limits are checked after the PDF parser opens the file and do not bound its initial memory or CPU use. See [the security notes](docs/SECURITY.md) for a process-isolation example.
 
 ```python
 from api_format_fix import ResourceLimits, format_file
@@ -138,10 +138,13 @@ assert pdf.read_extra == pdf.write_extra == "pdf"
 ```
 
 `read_extra` and `write_extra` identify the optional installation extra required for each operation, or `None` when no optional extra is needed.
+The `canRead`/`canWrite` flags match across the three APIs for their shared
+formats; optional dependency metadata is platform-specific and is not exposed
+by the Android capability model.
 
 ## Kotlin and Android
 
-The `android` Gradle module provides a native Kotlin API for Android (minimum SDK 23). Android currently supports `.md`, `.cv`, `.txt`, `.docx`, and `.pdf` inputs, and `.md`, `.cv`, `.html`, `.docx`, and `.pdf` outputs. Unlike the Python package, Android does not support HTML, reStructuredText, TeX, RTF, or ODT input. Add the module to an Android project and call:
+The `android` Gradle module provides a native Kotlin API for Android (minimum SDK 23). Android currently supports `.md`, `.cv`, `.txt`, `.docx`, and `.pdf` inputs, and `.md`, `.cv`, `.html`, `.docx`, and `.pdf` outputs. Unlike the Python package, Android does not support HTML, reStructuredText, TeX, RTF, or ODT input. Those formats are explicitly gated: attempts to read them fail with `UnsupportedFormatException`, and the Android capability API reports no read capability for them. Add the module to an Android project and call:
 
 ```kotlin
 val html = ApiFormatFix.formatText("# Resume", ".md", ".html")
@@ -188,7 +191,23 @@ val markdown = ApiFormatFix.formatContent(
 )
 ```
 
-All configurable limits default to `null` (unlimited). DOCX ZIP archives are always rejected if they contain more than 10,000 entries or have a central directory larger than 16 MiB. `maxDecompressedBytes` applies separately to the DOCX `word/document.xml` and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
+All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml`, `word/styles.xml`, and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. ZIP compression ratios above 900:1, more than 10,000 entries, and central directories larger than 16 MiB are rejected. DOCX XML nesting is capped at 256 levels. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
+
+### Resource limit names and units
+
+The Python API uses `snake_case`; TypeScript and Kotlin use `camelCase`.
+The limits are unset by default. When provided, each value must be a positive
+integer; invalid values raise `InvalidOptionError` in Python/Node.js or
+`InvalidOptionException` in Kotlin with the field name and
+“must be a positive integer when set” message.
+
+| Purpose | Python | TypeScript / Kotlin | Unit and scope |
+| --- | --- | --- | --- |
+| Input size | `max_input_bytes` | `maxInputBytes` | Bytes; string input is measured as UTF-8 |
+| PDF pages | `max_pdf_pages` | `maxPdfPages` | Pages |
+| Extracted text | `max_text_chars` | `maxTextChars` | Unicode code points |
+| Per-part decompression | `max_decompressed_bytes` | `maxDecompressedBytes` | Bytes for each XML part read from DOCX/ODT; Android supports DOCX |
+| Archive total decompression | `max_total_decompressed_bytes` | `maxTotalDecompressedBytes` | Sum of uncompressed bytes across all DOCX/ODT archive entries |
 
 ## npm and Node.js
 
@@ -225,6 +244,25 @@ Built-in presets:
 Built-in color schemes include `navy`, `teal`, and 100 distinct generated palettes, `spectrum-001` through `spectrum-100`. In Python, `format_file` also accepts custom `Template` and `ColorScheme` objects. Use `font_family` in Python or `--font-family` in the CLI to choose among the supported font-family names. Twenty-one additional freely licensed font family names are provided: Alegreya, Atkinson Hyperlegible, Carlito, DejaVu Sans, Fira Sans, IBM Plex Sans, Inter, Lato, Liberation Sans, Merriweather, Montserrat, Noto Sans, Noto Serif, Nunito, Open Sans, PT Sans, Poppins, Roboto, Source Sans 3, Source Serif 4, and Ubuntu. Arial and Times New Roman remain available for compatibility. The library does not bundle font files; font availability depends on the target system. PDF output uses ReportLab's built-in Helvetica or Times family, so other selected font names do not embed or provide fonts for PDF output.
 
 PDF output uses built-in fonts with limited Unicode coverage. Python delegates glyph substitution to ReportLab. The npm package replaces characters outside Windows-1252 with `?`, while Android's PDFBox can raise `IllegalArgumentException` for unsupported characters.
+
+### Errors
+
+The libraries expose equivalent error categories while preserving their
+platform's established built-in exception compatibility:
+
+| Condition | Python | npm / Node.js | Kotlin / Android |
+| --- | --- | --- | --- |
+| Unsupported format | `UnsupportedFormatError` (`ValueError`) | `UnsupportedFormatError` (`ApiFormatFixError`) | `UnsupportedFormatException` (`IllegalArgumentException`) |
+| Invalid preset, color, or option | `InvalidOptionError` (`ValueError`) | `InvalidOptionError` (`ApiFormatFixError`) | `InvalidOptionException` (`IllegalArgumentException`) |
+| Malformed or encrypted document | `DocumentParseError` (`ValueError`) | `DocumentParseError` (`ApiFormatFixError`) | `DocumentParseException` (`IllegalArgumentException`) |
+| Configured resource limit exceeded | `ResourceLimitError` (`ValueError`) | `ResourceLimitError` (`ApiFormatFixError`) | `ResourceLimitException` (`IllegalArgumentException`) |
+| Optional format dependency missing | `MissingDependencyError` (`ImportError`; `package_name`) | `MissingDependencyError` (`ApiFormatFixError`; `packageName`) | Not applicable; Android format dependencies are not optional peers |
+
+Python and npm provide an `ApiFormatFixError` base class. Kotlin retains
+`IllegalArgumentException` compatibility for unsupported formats and invalid
+options rather than introducing a second throwable base class. Wrong input
+types remain ordinary `TypeError`s in Python and npm; Kotlin distinguishes text
+and byte input with overloads.
 
 ### OKLCH palettes
 
