@@ -124,6 +124,13 @@ def test_release_versions_accept_matching_metadata_with_unreleased_notes(
     assert "versions agree: 1.2.3" in capsys.readouterr().out
 
 
+def test_roadmap_records_the_completed_stage_one_release():
+    roadmap = (REPO_ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8-sig")
+    stage_one = roadmap.split("## Stage 2", 1)[0]
+    assert "/releases/tag/v0.2.0)" in stage_one
+    assert "Blockers:" not in stage_one
+
+
 @pytest.mark.parametrize(
     ("path", "contents", "diagnostic"),
     [

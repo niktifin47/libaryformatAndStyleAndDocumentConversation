@@ -1,5 +1,6 @@
 import { InvalidOptionError } from "./errors.ts";
 
+/** Named six-digit hexadecimal colors for document styling. */
 export interface ColorScheme {
   readonly name: string;
   readonly text: string;
@@ -9,6 +10,7 @@ export interface ColorScheme {
   readonly background?: string;
 }
 
+/** Named styling preset with font sizes in points and a default color scheme. */
 export interface Template {
   readonly name: string;
   readonly fontFamily: string;
@@ -28,6 +30,7 @@ export type BlockKind =
   | "heading5"
   | "heading6";
 
+/** A parsed text block with optional list numbering metadata. */
 export interface DocumentBlock {
   readonly kind: BlockKind;
   readonly text: string;
@@ -35,10 +38,12 @@ export interface DocumentBlock {
   readonly listStart?: number;
 }
 
+/** An ordered collection of extracted text blocks. */
 export interface Document {
   readonly blocks: readonly DocumentBlock[];
 }
 
+/** Read/write support for a normalized extension and its optional dependencies. */
 export interface FormatCapability {
   readonly extension: string;
   readonly canRead: boolean;
@@ -49,7 +54,7 @@ export interface FormatCapability {
   readonly writeDependency: string | null;
 }
 
-/** Limits are unset (unlimited) by default and are not a parser sandbox. */
+/** Unset fields leave built-in safeguards in place. These limits are not a parser sandbox. */
 export interface ResourceLimits {
   /** Maximum input size in bytes (UTF-8 bytes for string input). */
   readonly maxInputBytes?: number | null;
