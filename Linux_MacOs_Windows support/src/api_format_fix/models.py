@@ -8,6 +8,8 @@ from .errors import InvalidOptionError
 
 @dataclass(frozen=True)
 class ColorScheme:
+    """Named six-digit hexadecimal colors for document styling."""
+
     name: str
     text: str
     heading: str
@@ -17,6 +19,8 @@ class ColorScheme:
 
 @dataclass(frozen=True)
 class FormatCapability:
+    """Read/write support and the optional Python extra required for each operation."""
+
     extension: str
     can_read: bool
     can_write: bool
@@ -26,6 +30,12 @@ class FormatCapability:
 
 @dataclass(frozen=True)
 class ResourceLimits:
+    """Optional limits on input bytes, extracted text, PDF pages, and archive expansion.
+
+    Set individual limits to positive integers. None means no caller-supplied limit;
+    built-in parser safeguards still apply. These limits are not a sandbox.
+    """
+
     max_input_bytes: int | None = None
     max_pdf_pages: int | None = None
     max_text_chars: int | None = None
@@ -49,6 +59,8 @@ class ResourceLimits:
 
 @dataclass(frozen=True)
 class Template:
+    """Named styling preset with font sizes in points and a default color scheme."""
+
     name: str
     font_family: str
     font_size_pt: float
@@ -58,6 +70,8 @@ class Template:
 
 @dataclass(frozen=True)
 class DocumentBlock:
+    """A parsed heading, paragraph, or list item with optional numbering metadata."""
+
     kind: str
     text: str
     list_group: str | None = None
@@ -66,6 +80,8 @@ class DocumentBlock:
 
 @dataclass(frozen=True)
 class Document:
+    """An ordered collection of extracted text blocks."""
+
     blocks: tuple[DocumentBlock, ...]
 
 

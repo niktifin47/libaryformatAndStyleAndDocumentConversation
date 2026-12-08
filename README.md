@@ -100,6 +100,14 @@ errors remain concise and include installation guidance for missing format extra
 `--version` prints the installed package version. `--diagnostics` prints JSON with
 the Python/platform versions, supported input/output formats, and availability of
 optional document-format dependencies; it does not import those dependencies.
+The Python and Node.js CLIs use the same exit codes: `0` for success and
+informational commands, `1` for unexpected or debug-mode failures, `2` for usage
+or handled formatting errors, and `130` when an interactive prompt is cancelled.
+See the [CLI guide](docs/CLI.md) for JSON errors, binary-safe stdin/stdout,
+format overrides, batch conversion, custom style files, and theme previews.
+For library use, see the [runnable API examples](docs/EXAMPLES.md),
+[generated API references](docs/API_REFERENCE.md), and
+[Objective E error migration guide](docs/ERROR_MIGRATION.md).
 
 Supported inputs: `.md`, `.cv`, `.txt`, `.html`, `.rst`, `.tex`, `.rtf`, `.odt`, `.docx`, and `.pdf`.
 
@@ -180,6 +188,8 @@ val pdf = ApiFormatFix.formatContent(
 ```
 
 Text input/output uses `formatText`; `formatContent` handles byte input and output, including DOCX and PDF. PDF support uses PDFBox Android.
+See [Android integration](docs/ANDROID_INTEGRATION.md) for adding the library
+to an application as a local Gradle module.
 
 `ApiFormatFix.getFormatCapabilities()` returns an immutable map keyed by file
 extension. Each `FormatCapability` reports whether Android can read and write

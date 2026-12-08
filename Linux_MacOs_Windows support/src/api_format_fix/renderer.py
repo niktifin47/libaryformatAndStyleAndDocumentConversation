@@ -838,8 +838,10 @@ def _load_binary_document(
     return parse_markdown(text)
 
 
-def _load_document(path: Path, limits: ResourceLimits | None = None) -> Document:
-    suffix = path.suffix.lower()
+def _load_document(
+    path: Path, limits: ResourceLimits | None = None, input_format: str | None = None
+) -> Document:
+    suffix = path.suffix.lower() if input_format is None else _normalize_suffix(input_format)
     if suffix not in _SUPPORTED_INPUTS:
         raise UnsupportedFormatError(f"Unsupported input format {suffix or '(no extension)'!r}.")
 
@@ -871,10 +873,13 @@ def _load_document(path: Path, limits: ResourceLimits | None = None) -> Document
 
 
 def inspect_file(
-    path: str | Path, resource_limits: ResourceLimits | None = None
+    path: str | Path,
+    resource_limits: ResourceLimits | None = None,
+    *,
+    input_format: str | None = None,
 ) -> tuple[HiddenCharacterFinding, ...]:
-    """Scan extracted document text for suspicious invisible/control characters."""
-    return inspect_document(_load_document(Path(path), resource_limits))
+    """Scan for suspicious invisible/control characters; formats default to the file extension."""
+    return inspect_document(_load_document(Path(path), resource_limits, input_format))
 
 
 def _inline_html(text: str) -> str:
@@ -1168,7 +1173,10 @@ def render_document(
     color_scheme: str | ColorScheme | OklchPalette | None = None,
     font_family: str | None = None,
 ) -> str | None:
-    """Render a document as text/HTML, or return None for file-based formats."""
+    """Render parsed blocks as Markdown, CV, or HTML.
+
+    Use format_content or format_file to render a binary format such as DOCX or PDF.
+    """
     suffix = _normalize_suffix(output_format) or "."
     if suffix not in _SUPPORTED_OUTPUTS:
         raise UnsupportedFormatError(
@@ -1193,7 +1201,13 @@ def format_content(
     remove_hidden_characters: bool = False,
     resource_limits: ResourceLimits | None = None,
 ) -> str | bytes:
-    """Format in-memory content; text outputs are strings and DOCX/PDF outputs are bytes."""
+    """Convert in-memory content without touching the filesystem.
+
+    Text input formats accept either a string or UTF-8 bytes. DOCX, ODT, PDF, and
+    RTF inputs require bytes. Markdown, CV, and HTML outputs are strings; DOCX
+    and PDF outputs are bytes. Use get_format_capabilities to check optional extras.
+    Suspicious characters are preserved unless remove_hidden_characters is set.
+    """
     input_suffix = _normalize_suffix(input_format)
     output_suffix = _normalize_suffix(output_format)
     if input_suffix not in _SUPPORTED_INPUTS:
@@ -1245,17 +1259,20 @@ def format_file(
     font_family: str | None = None,
     remove_hidden_characters: bool = False,
     resource_limits: ResourceLimits | None = None,
+    *,
+    input_format: str | None = None,
+    output_format: str | None = None,
 ) -> Path:
-    """Format a file at the requested paths; constrain untrusted paths in the caller."""
+    """Format a file; formats default to path extensions. Constrain untrusted paths in the caller."""
     source = Path(input_path)
     destination = Path(output_path)
-    suffix = _normalize_suffix(destination.suffix)
+    suffix = _normalize_suffix(destination.suffix if output_format is None else output_format)
     if suffix not in _SUPPORTED_OUTPUTS:
         raise UnsupportedFormatError(
             f"Unsupported output format {suffix or '(no extension)'!r}."
         )
 
-    document = _load_document(source, resource_limits)
+    document = _load_document(source, resource_limits, input_format)
     warn_if_suspicious(document)
     if remove_hidden_characters:
         document = remove_suspicious_characters(document)

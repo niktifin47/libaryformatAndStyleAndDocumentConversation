@@ -1,21 +1,29 @@
+import { createReadStream } from "node:fs";
+import { lstat, stat, writeFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
-import { extname } from "node:path";
 import { parseArgs } from "node:util";
 
+import { loadStyle, PREVIEW } from "./cli-style.ts";
 import { ApiFormatFixError } from "./errors.ts";
 import { COLOR_SCHEMES, FONT_FAMILIES, PRESETS } from "./models.ts";
 import type { ResourceLimits } from "./models.ts";
 import {
+  SUPPORTED_INPUT_FORMATS,
   SUPPORTED_OUTPUT_FORMATS,
+  formatContent,
   formatFile,
   getFormatCapabilities,
   inspectFile,
+  normalizeSuffix,
 } from "./renderer.ts";
+import type { FormatOptions } from "./renderer.ts";
 import { VERSION } from "./version.ts";
 
 export interface CliIo {
-  readonly stdout: { write(text: string): unknown };
+  readonly stdout: { write(data: string | Uint8Array): unknown };
   readonly stderr: { write(text: string): unknown };
+  readonly stdin: AsyncIterable<Uint8Array>;
   readonly stdinIsTTY: boolean;
   /** Resolves to the typed answer, `""` at end of input; rejects with {@link PromptCancelledError} on Ctrl+C. */
   prompt(question: string): Promise<string>;
@@ -47,6 +55,7 @@ export function processIo(): CliIo {
   return {
     stdout: process.stdout,
     stderr: process.stderr,
+    stdin: process.stdin,
     stdinIsTTY: Boolean(process.stdin.isTTY),
     prompt: createPrompt(process.stdin, process.stdout),
   };
@@ -57,6 +66,8 @@ const USAGE = "Usage: api-format-fix [options] <input> <output>";
 const HELP = `${USAGE}
 
 Apply a reusable style to supported text-based document formats.
+Use '-' for stdin or stdout; specify its format explicitly.
+In batch mode use --output-dir <directory> --output-format <format> <input...>.
 
 Options:
   -h, --help                      Show this help
@@ -73,6 +84,12 @@ Options:
   --remove-hidden-characters      Remove suspicious invisible/control characters found in extracted text
   --list-presets                  List built-in presets, color schemes, and font families
   --debug                         Show a stack trace if formatting fails
+  --json-errors                   Write CLI errors as JSON to stderr
+  --input-format <format>         Override the input file extension
+  --output-format <format>        Override the output file extension
+  --output-dir <directory>        Batch mode: write to this existing directory
+  --config <file>                 Load a JSON style configuration
+  --preview <output>              Render the sample theme to output
 `;
 
 const OPTIONAL_PACKAGES: Readonly<Record<string, readonly string[]>> = { pdf: ["pdfjs-dist", "pdfkit"] };
@@ -108,8 +125,8 @@ function diagnostics(): Record<string, unknown> {
   };
 }
 
-function isOperationalError(error: unknown): boolean {
-  if (error instanceof ApiFormatFixError) return true;
+function isOperationalError(error: unknown): error is Error {
+  if (error instanceof ApiFormatFixError || error instanceof UsageError) return true;
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return error instanceof Error && typeof code === "string" && /^E[A-Z0-9]+$/.test(code);
 }
@@ -132,11 +149,59 @@ function choice(name: string, value: string | undefined, choices: readonly strin
   );
 }
 
+type Job = readonly [input: string | undefined, output: string];
+
+async function batchJobs(inputs: string[], directory: string, extension: string): Promise<Job[]> {
+  if (!(await stat(directory)).isDirectory()) {
+    throw new UsageError("--output-dir must be an existing directory.");
+  }
+  const jobs: Job[] = [];
+  const names = new Set<string>();
+  for (const input of inputs) {
+    const name = `${basename(input, extname(input))}${extension}`;
+    const key = name.toLowerCase();
+    if (names.has(key)) throw new UsageError(`Batch output name collision: ${name}`);
+    names.add(key);
+    const output = join(directory, name);
+    try {
+      await lstat(output);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") throw error;
+      jobs.push([input, output]);
+      continue;
+    }
+    throw new UsageError(`Batch output already exists: ${output}`);
+  }
+  return jobs;
+}
+
+async function readBytes(stream: AsyncIterable<Uint8Array>, limit?: number): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for await (const chunk of stream) {
+    const keep = limit === undefined ? chunk : chunk.subarray(0, limit + 1 - length);
+    chunks.push(keep);
+    length += keep.byteLength;
+    if (limit !== undefined && length > limit) break;
+  }
+  return Buffer.concat(chunks, length);
+}
+
 /** Run the command line interface and return the process exit code. */
 export async function main(argv: readonly string[], io: CliIo = processIo()): Promise<number> {
-  const fail = (message: string): number => {
-    io.stderr.write(`${USAGE}\napi-format-fix: error: ${message}\n`);
-    return 2;
+  const optionEnd = argv.indexOf("--");
+  const jsonErrors = (optionEnd === -1 ? argv : argv.slice(0, optionEnd)).includes("--json-errors");
+  const fail = (message: string, exitCode = 2, kind = "usage", stack?: string): number => {
+    if (jsonErrors) {
+      io.stderr.write(`${JSON.stringify({ error: { kind, message, exitCode, stack } })}\n`);
+    } else if (stack !== undefined) {
+      io.stderr.write(`${stack}\n`);
+    } else if (exitCode === 130) {
+      io.stderr.write(`\n${message}\n`);
+    } else {
+      io.stderr.write(`${USAGE}\napi-format-fix: error: ${message}\n`);
+    }
+    return exitCode;
   };
 
   let parsed: ReturnType<typeof parseArguments>;
@@ -172,13 +237,37 @@ export async function main(argv: readonly string[], io: CliIo = processIo()): Pr
   }
 
   const [input, output, ...extra] = positionals;
-  if (extra.length > 0) return fail(`unrecognized arguments: ${extra.join(" ")}`);
-  if (!input || !output) {
-    return fail("input and output paths are required unless --list-presets is used");
+  const dir = values["output-dir"];
+  const preview = values.preview;
+  const inputFormat = values["input-format"] === undefined
+    ? undefined
+    : normalizeSuffix(values["input-format"]);
+  const outputFormat = values["output-format"];
+  if (preview !== undefined && (positionals.length || dir !== undefined || inputFormat !== undefined)) {
+    return fail("--preview cannot be combined with input paths, --output-dir, or --input-format.");
   }
-  const outputSuffix = extname(output).toLowerCase();
+  if (dir === "") return fail("--output-dir must be an existing directory.");
+  if (dir !== undefined && (!positionals.length || positionals.some((path) => !path || path === "-"))) {
+    return fail("--output-dir requires one or more file inputs.");
+  }
+  let jobs: Job[] = [];
+  if (preview !== undefined) {
+    jobs = [[undefined, preview]];
+  } else if (dir === undefined) {
+    if (extra.length > 0) return fail(`unrecognized arguments: ${extra.join(" ")}`);
+    if (!input || !output) return fail("input and output paths are required unless --list-presets is used");
+    jobs = [[input, output]];
+  }
+  if (outputFormat === undefined && (jobs[0]?.[1] === "-" || dir !== undefined)) {
+    return fail("--output-format is required for stdout or batch conversion.");
+  }
+  const outputSuffix = normalizeSuffix(outputFormat ?? extname(jobs[0]?.[1] ?? ""));
   if (!SUPPORTED_OUTPUT_FORMATS.has(outputSuffix)) {
     return fail(`Unsupported output format '${outputSuffix || "(no extension)"}'.`);
+  }
+  if (jobs[0]?.[0] === "-" && inputFormat === undefined) return fail("--input-format is required for stdin.");
+  if (inputFormat !== undefined && !SUPPORTED_INPUT_FORMATS.has(inputFormat)) {
+    return fail(`Unsupported input format '${inputFormat || "(no extension)"}'.`);
   }
 
   let limits: ResourceLimits;
@@ -205,37 +294,53 @@ export async function main(argv: readonly string[], io: CliIo = processIo()): Pr
   }
 
   try {
-    let removeHiddenCharacters = Boolean(values["remove-hidden-characters"]);
-    if (!removeHiddenCharacters) {
-      const findings = await inspectFile(input, limits);
-      if (findings.length > 0 && io.stdinIsTTY) {
-        const answer = await io.prompt(
-          `Found ${findings.length} suspicious invisible/control character(s). ` +
-            "Remove them before formatting? [y/N] ",
-        );
-        removeHiddenCharacters = ["y", "yes"].includes(answer.trim().toLowerCase());
+    const style = values.config === undefined ? undefined : await loadStyle(values.config);
+    if (dir !== undefined) jobs = await batchJobs(positionals, dir, outputSuffix);
+    for (const [source, destination] of jobs) {
+      let removeHiddenCharacters = Boolean(values["remove-hidden-characters"]);
+      const inMemory = source === undefined || source === "-" || destination === "-";
+      if (!inMemory && !removeHiddenCharacters) {
+        const findings = await inspectFile(source, limits, inputFormat);
+        if (findings.length > 0 && io.stdinIsTTY) {
+          const answer = await io.prompt(
+            `Found ${findings.length} suspicious invisible/control character(s). ` +
+              "Remove them before formatting? [y/N] ",
+          );
+          removeHiddenCharacters = ["y", "yes"].includes(answer.trim().toLowerCase());
+        }
       }
+      const options: FormatOptions = {
+        preset: preset ?? style?.preset,
+        colorScheme: colorScheme ?? style?.colorScheme,
+        fontFamily,
+        removeHiddenCharacters,
+        resourceLimits: limits,
+      };
+      if (inMemory) {
+        const from = source === undefined ? ".md" : inputFormat ?? normalizeSuffix(extname(source));
+        if (!SUPPORTED_INPUT_FORMATS.has(from)) {
+          throw new UsageError(`Unsupported input format '${from || "(no extension)"}'.`);
+        }
+        const data = source === undefined
+          ? PREVIEW
+          : await readBytes(source === "-" ? io.stdin : createReadStream(source), limits.maxInputBytes ?? undefined);
+        const rendered = await formatContent(data, from, outputSuffix, options);
+        if (destination === "-") io.stdout.write(rendered);
+        else await writeFile(destination, rendered);
+      } else {
+        await formatFile(source, destination, { ...options, inputFormat, outputFormat: outputSuffix });
+      }
+      if (destination !== "-") io.stdout.write(`Formatted ${source ?? "theme preview"} -> ${destination}\n`);
     }
-    await formatFile(input, output, {
-      preset,
-      colorScheme,
-      fontFamily,
-      removeHiddenCharacters,
-      resourceLimits: limits,
-    });
   } catch (error) {
-    if (error instanceof PromptCancelledError) {
-      io.stderr.write("\nCancelled.\n");
-      return 130;
-    }
+    if (error instanceof PromptCancelledError) return fail("Cancelled.", 130, "cancelled");
     if (values.debug) {
-      io.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
-      return 1;
+      const message = error instanceof Error ? error.message : String(error);
+      return fail(message, 1, "conversion", error instanceof Error ? (error.stack ?? message) : message);
     }
-    if (isOperationalError(error)) return fail((error as Error).message);
+    if (isOperationalError(error)) return fail(error.message, 2, "conversion");
     throw error;
   }
-  io.stdout.write(`Formatted ${input} -> ${output}\n`);
   return 0;
 }
 
@@ -258,6 +363,12 @@ function parseArguments(argv: readonly string[]) {
       "remove-hidden-characters": { type: "boolean" },
       "list-presets": { type: "boolean" },
       debug: { type: "boolean" },
+      "json-errors": { type: "boolean" },
+      "input-format": { type: "string" },
+      "output-format": { type: "string" },
+      "output-dir": { type: "string" },
+      config: { type: "string" },
+      preview: { type: "string" },
     },
   });
 }
