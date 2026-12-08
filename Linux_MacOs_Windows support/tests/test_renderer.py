@@ -165,7 +165,7 @@ def test_extended_text_formats_extract_content():
         r"\section{Title}" + "\n" + r"\textbf{Paragraph}", ".tex", ".md"
     )
 
-    assert html == "# Visible\n\nText & more\n"
+    assert html == "# Visible\n\nText \\& more\n"
     assert rst == "# Title\n\nParagraph\n"
     assert tex == "# Title\n\nParagraph\n"
 
@@ -267,7 +267,7 @@ def test_rtf_unknown_codepage_hex_escapes_fall_back_to_windows_1252(source: byte
 def test_rtf_fallback_does_not_rewrite_escaped_codepage_text():
     source = b"{\\rtf1 literal \\\\ansicpg1251 caf\xe9}"
 
-    assert format_content(source, ".rtf", ".md") == "literal \\ansicpg1251 café\n"
+    assert format_content(source, ".rtf", ".md") == r"literal \\ansicpg1251 café" + "\n"
 
 
 def test_rtf_input_respects_max_input_bytes():
@@ -864,7 +864,9 @@ def test_docx_and_pdf_outputs_keep_hostile_markup_literal():
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in document_xml
     assert "&amp;" in document_xml
     assert "<script>" not in document_xml
-    assert format_content(docx, ".docx", ".md") == text + "\n"
+    assert format_content(docx, ".docx", ".md") == (
+        r"\<script\>alert\(1\)\<\/script\> \& \"quoted\" \'apostrophe\' café" + "\n"
+    )
 
     pdf = format_content(text, ".md", ".pdf")
     extracted = PdfReader(BytesIO(pdf)).pages[0].extract_text() or ""

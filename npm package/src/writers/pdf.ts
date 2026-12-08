@@ -1,5 +1,6 @@
 import { importOptional } from "../optional.ts";
-import type { Document } from "../models.ts";
+import { InvalidOptionError } from "../errors.ts";
+import type { Document, PdfFontFiles } from "../models.ts";
 import { headingSizePt } from "../style.ts";
 import type { ResolvedStyle } from "../style.ts";
 import { strongSpans } from "./inline.ts";
@@ -14,7 +15,7 @@ const WIN_ANSI_EXTRAS = new Set([
 ]);
 
 // PDF's built-in fonts cannot draw other characters, so they are replaced instead of drawn as garbage.
-function toBuiltInFontSpans(text: string): InlineSpan[] {
+function toFontSpans(text: string, preserveUnicode: boolean): InlineSpan[] {
   const output: InlineSpan[] = [];
   let pendingSpace = false;
   let wroteText = false;
@@ -28,7 +29,7 @@ function toBuiltInFontSpans(text: string): InlineSpan[] {
       if (pendingSpace && wroteText) part += " ";
       pendingSpace = false;
       const codePoint = character.codePointAt(0) as number;
-      const drawable =
+      const drawable = preserveUnicode ||
         (codePoint >= 0x20 && codePoint <= 0x7e) ||
         (codePoint >= 0xa0 && codePoint <= 0xff) ||
         WIN_ANSI_EXTRAS.has(codePoint);
@@ -40,8 +41,26 @@ function toBuiltInFontSpans(text: string): InlineSpan[] {
   return output;
 }
 
-/** Draw the document text with PDF's built-in Helvetica or Times fonts. */
-export async function renderPdf(document: Document, style: ResolvedStyle): Promise<Uint8Array> {
+function validatePdfFonts(pdfFonts: PdfFontFiles | null | undefined): void {
+  if (pdfFonts == null) return;
+  if (
+    typeof pdfFonts !== "object" ||
+    typeof pdfFonts.regular !== "string" ||
+    pdfFonts.regular.trim() === "" ||
+    (pdfFonts.bold !== undefined &&
+      (typeof pdfFonts.bold !== "string" || pdfFonts.bold.trim() === ""))
+  ) {
+    throw new InvalidOptionError("pdfFonts must include a regular font file path and an optional bold font file path.");
+  }
+}
+
+/** Draw document text with PDF's built-in fonts or caller-provided embedded fonts. */
+export async function renderPdf(
+  document: Document,
+  style: ResolvedStyle,
+  pdfFonts?: PdfFontFiles | null,
+): Promise<Uint8Array> {
+  validatePdfFonts(pdfFonts);
   const { default: PDFDocument } = await importOptional(
     () => import("pdfkit"),
     "Writing PDF",
@@ -49,10 +68,14 @@ export async function renderPdf(document: Document, style: ResolvedStyle): Promi
   );
   const { template, colors } = style;
   const serif = template.fontFamily.toLowerCase().includes("times");
-  const bodyFont = serif ? "Times-Roman" : "Helvetica";
-  const boldFont = serif ? "Times-Bold" : "Helvetica-Bold";
+  const bodyFont = pdfFonts ? "ApiFormatFix-Regular" : serif ? "Times-Roman" : "Helvetica";
+  const boldFont = pdfFonts ? "ApiFormatFix-Bold" : serif ? "Times-Bold" : "Helvetica-Bold";
 
   const pdf = new PDFDocument({ size: "LETTER", margin: PAGE_MARGIN, autoFirstPage: false });
+  if (pdfFonts) {
+    pdf.registerFont(bodyFont, pdfFonts.regular);
+    pdf.registerFont(boldFont, pdfFonts.bold ?? pdfFonts.regular);
+  }
   const chunks: Buffer[] = [];
   const finished = new Promise<Uint8Array>((resolve, reject) => {
     pdf.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -76,7 +99,7 @@ export async function renderPdf(document: Document, style: ResolvedStyle): Promi
     spaceBefore: number,
     spaceAfter: number,
   ): void => {
-    const spans = toBuiltInFontSpans(text);
+    const spans = toFontSpans(text, pdfFonts != null);
     if (spans.length === 0) return;
     pdf.font(font).fontSize(size);
     if (spaceBefore && pdf.y > pdf.page.margins.top) pdf.y += spaceBefore;

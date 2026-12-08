@@ -2,7 +2,7 @@
 
 API Format Fix is a cross-platform Python library and command-line tool that extracts text from common document formats and applies reusable styles. It supports Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF as inputs and converts extracted text to Markdown, HTML, DOCX, or PDF.
 
-The initial release focuses on reliable text extraction and consistent restyling. Converting an existing DOCX or PDF extracts its text; it does not preserve the original page layout, images, tables, or advanced formatting.
+The initial release focuses on reliable text extraction and consistent restyling. Converting an existing DOCX or PDF extracts its text; DOCX table cell text is emitted in row order as separate paragraphs, but page layout, table layout, images, and advanced formatting are not preserved.
 
 ## Install
 
@@ -113,11 +113,42 @@ Supported inputs: `.md`, `.cv`, `.txt`, `.html`, `.rst`, `.tex`, `.rtf`, `.odt`,
 
 Supported outputs: `.md`, `.cv`, `.html`, `.docx`, and `.pdf`.
 
+### Conversion fidelity matrix
+
+Each cell describes the input content available to that output renderer. `Text`
+means extracted text only; `Headings` means recognized heading structure is
+available; `Lists` means recognized list structure is available. The target
+renderer restyles that content rather than retaining source styling or layout.
+Rows marked `†` are unsupported as input on Android.
+
+| Input \ output | `.md` | `.cv` | `.html` | `.docx` | `.pdf` |
+| --- | --- | --- | --- | --- | --- |
+| `.md` | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists |
+| `.cv` | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists |
+| `.txt` | Text + recognized headings/lists | Text + recognized headings/lists | Text + recognized headings/lists | Text + recognized headings/lists | Text + recognized headings/lists |
+| `.html`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
+| `.rst`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
+| `.tex`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
+| `.rtf`† | Text only | Text only | Text only | Text only | Text only |
+| `.odt`† | Text only | Text only | Text only | Text only | Text only |
+| `.docx` | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists |
+| `.pdf` | Text layer only | Text layer only | Text layer only | Text layer only | Text layer only |
+
+Markdown/CV outputs represent recognized structure with Markdown syntax. HTML
+output uses escaped text and semantic elements; DOCX/PDF output rebuilds
+paragraphs, headings, lists, and selected colors. DOCX table cells are emitted
+as separate paragraphs and images are omitted. PDF input has no OCR, and PDF
+output depends on the selected font's glyph coverage; unsupported glyphs may be
+replaced with placeholders. Android supports only `.md`, `.cv`, `.txt`, `.docx`,
+and `.pdf` as inputs.
+
+When converting non-Markdown input to Markdown, punctuation that could be interpreted as markup is backslash-escaped in text blocks. Markdown and CV input retain their existing markup.
+
 HTML, reStructuredText, and TeX readers extract common visible text and headings; they do not preserve layout or every markup construct. Python and npm HTML readers decode character references and omit `<head>`, `<script>`, `<style>`, `<template>`, and comments. Android does not read HTML input.
 
 RTF and ODT readers preserve extracted text only. RTF honors supported ANSI code pages, falls back to Windows-1252 for unknown declarations, and tolerates malformed legacy byte sequences.
 
-DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, images, tables, embedded content, or advanced formatting. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops.
+DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, table layout, images, embedded content, or advanced formatting. DOCX table cell text is extracted in row order as separate paragraphs. Embedded images and their alt text are omitted. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops.
 
 PDF input rejects encrypted PDFs with a contextual error. A scanned PDF without a text layer produces empty text; OCR is not included. Python-generated PDF list bullets extract as visible bullet characters, not control characters.
 
@@ -243,7 +274,12 @@ Built-in presets:
 
 Built-in color schemes include `navy`, `teal`, and 100 distinct generated palettes, `spectrum-001` through `spectrum-100`. In Python, `format_file` also accepts custom `Template` and `ColorScheme` objects. Use `font_family` in Python or `--font-family` in the CLI to choose among the supported font-family names. Twenty-one additional freely licensed font family names are provided: Alegreya, Atkinson Hyperlegible, Carlito, DejaVu Sans, Fira Sans, IBM Plex Sans, Inter, Lato, Liberation Sans, Merriweather, Montserrat, Noto Sans, Noto Serif, Nunito, Open Sans, PT Sans, Poppins, Roboto, Source Sans 3, Source Serif 4, and Ubuntu. Arial and Times New Roman remain available for compatibility. The library does not bundle font files; font availability depends on the target system. PDF output uses ReportLab's built-in Helvetica or Times family, so other selected font names do not embed or provide fonts for PDF output.
 
-PDF output uses built-in fonts with limited Unicode coverage. Python delegates glyph substitution to ReportLab. The npm package replaces characters outside Windows-1252 with `?`, while Android's PDFBox can raise `IllegalArgumentException` for unsupported characters.
+PDF output uses built-in fonts with limited Unicode coverage. Python's built-in ReportLab fonts replace missing CJK, Cyrillic, and emoji glyphs with black-square placeholders; these characters are not preserved. The npm package replaces characters outside Windows-1252 with `?` by default; its `pdfFonts` option can embed caller-provided TTF/OTF fonts and preserve supported Unicode characters. Android replaces characters its built-in PDF fonts cannot encode with `?` instead of failing conversion. RTL code points remain in logical order in text, HTML, and DOCX output; PDF output is limited by the selected font and does not apply complex-script shaping. See the [npm package documentation](npm%20package/README.md#presets-and-colors) for the npm option's details and limitations.
+
+Combining marks and zero-width joiners are preserved by text, HTML, and DOCX
+conversions. PDF output remains subject to font glyph coverage and does not
+perform complex-script shaping; use a font with the needed glyphs where the
+platform supports custom PDF fonts.
 
 ### Errors
 

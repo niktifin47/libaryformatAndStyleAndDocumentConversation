@@ -1,5 +1,14 @@
 ﻿# Changelog
 
+## Unreleased
+### Added
+- Output fidelity and Unicode rendering (Objective F): optional embedded TTF/OTF fonts for npm PDF output (`pdfFonts`), shared PDF Unicode, RTL, combining-mark/ZWJ, and background/accent regression fixtures across Python, npm, and Android, golden HTML escaping snapshots, and a README conversion fidelity matrix.
+
+### Fixed
+- Android PDF output substitutes `?` for glyphs the built-in font cannot encode instead of throwing `IllegalArgumentException`.
+- Simple DOCX table cells are extracted as paragraphs in row order; DOCX heading/list styles and font family, size, and color round-trip.
+- Markdown output escapes markup characters from non-Markdown input.
+
 ## 0.2.0 - 2026-12-04
 ### Added
 - Immutable OKLCH palettes and sRGB export for Python, Node, and Android, with shared vectors and per-platform coverage gates.

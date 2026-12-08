@@ -2,7 +2,7 @@
 
 Extract text from common document formats and restyle it with reusable presets, in Node.js. This is the native TypeScript port of the [Python library](https://github.com/niktifin47/document-format-toolkit#readme); it has no Python dependency.
 
-It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF, and writes Markdown, CV, HTML, DOCX, or PDF. Conversion extracts **text and headings/lists only**; original page layout, images, tables, and advanced formatting are not preserved.
+It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF, and writes Markdown, CV, HTML, DOCX, or PDF. Conversion extracts **text and headings/lists only**; DOCX table cell text is emitted in row order as separate paragraphs, while images and their alt text are omitted and original page layout, table layout, and advanced formatting are not preserved.
 
 ## Install
 
@@ -77,6 +77,7 @@ Options for `formatFile` and `formatContent`:
 | `fontFamily` | One of `FONT_FAMILIES`, or any name made of letters, digits, spaces, commas, apostrophes, and hyphens. |
 | `removeHiddenCharacters` | Remove invisible/control characters from extracted text. Off by default. |
 | `resourceLimits` | See [Safety limits](#safety-limits). |
+| `pdfFonts` | Optional regular and bold TTF/OTF file paths to embed in PDF output. |
 
 ```ts
 const pdf = await formatContent(bytes, ".docx", ".pdf", {
@@ -92,7 +93,18 @@ const pdf = await formatContent(bytes, ".docx", ".pdf", {
 | `formal` | Times New Roman | 11 pt | `navy` |
 | `friendly` | Arial | 11 pt | `teal` |
 
-Built-in color schemes are `navy`, `teal`, and 100 generated palettes, `spectrum-001` through `spectrum-100`, identical to the Python package. The library does not bundle font files; font availability depends on the machine opening the output. PDF output uses PDF's built-in Helvetica or Times fonts, so other font names are not embedded, and characters outside Windows-1252 (such as Cyrillic, CJK, and emoji) are written as `?`.
+Built-in color schemes are `navy`, `teal`, and 100 generated palettes, `spectrum-001` through `spectrum-100`, identical to the Python package. The library does not bundle font files. By default, PDF output uses PDF's built-in Helvetica or Times fonts and replaces characters outside Windows-1252 with `?`. To embed a Unicode-capable font and preserve characters it supports, pass font file paths:
+
+```ts
+const pdf = await formatContent(text, ".md", ".pdf", {
+  pdfFonts: {
+    regular: "/path/to/NotoSans-Regular.ttf",
+    bold: "/path/to/NotoSans-Bold.ttf",
+  },
+});
+```
+
+`pdfFonts.regular` is required when the option is used; `bold` is optional and defaults to the regular file. The font files are embedded in the PDF, so recipients do not need them installed. Choose fonts that contain every glyph used in the document. Font files are not included with this package, and PDF output does not perform complex-script shaping. RTL text remains in logical Unicode order in text, HTML, and DOCX output.
 
 ### OKLCH palettes
 
@@ -130,6 +142,8 @@ All library errors extend `ApiFormatFixError`: `DocumentParseError` (malformed o
 ## Safety limits
 
 Document input is untrusted. Text is escaped before it is written to HTML, DOCX XML, or PDF, and extracted text is scanned for invisible characters (bidirectional controls, zero-width characters, unusual whitespace). Findings are emitted as a Node.js `HiddenCharacterWarning` and returned by `inspectFile`/`inspectDocument`; text is only changed when you pass `removeHiddenCharacters`.
+
+When converting non-Markdown input to Markdown, markup punctuation in text blocks is backslash-escaped. Markdown and CV input retain their existing markup.
 
 ```ts
 await formatFile("input.pdf", "output.html", {
