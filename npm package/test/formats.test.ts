@@ -722,6 +722,18 @@ test("malformed ODT is reported with format context", async () => {
 
 // --- RTF ---
 
+test("RTF Windows-1252 fallback decodes C1 bytes consistently across Node versions", async () => {
+  const { readRtf } = await import("../src/readers/rtf.ts");
+  for (const codePage of [1252, 999999]) {
+    const header = Buffer.from(`{\\rtf1\\ansi\\ansicpg${codePage} `, "ascii");
+    const raw = Buffer.concat([header, Buffer.from([0x80, 0x82, 0x9f, 0xe9]), Buffer.from("}")]);
+    const escaped = encode(`{\\rtf1\\ansi\\ansicpg${codePage} \\'80\\'82\\'9f\\'e9}`);
+    for (const source of [raw, escaped]) {
+      assert.equal(readRtf(source).blocks[0]?.text, "\u20ac\u201a\u0178\u00e9");
+    }
+  }
+});
+
 test("RTF input extracts text and drops formatting and metadata groups", async () => {
   assert.match(await formatContent(encode("{\\rtf1\\ansi {\\b Bold} text\\par}"), ".rtf", ".md"), /^Bold text\n$/);
   assert.equal(

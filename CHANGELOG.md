@@ -1,5 +1,13 @@
 ﻿# Changelog
 
+## Unreleased
+### Added
+- Objective D archive compression-ratio and XML/HTML/RTF nesting safeguards, shared hostile-input fixtures, and parser timing/fuzz regressions.
+- PDF resource measurement tooling and process-isolation guidance. Hostile-PDF worst-case profiling remains open.
+
+### Fixed
+- Cross-version PDF glyph regression assertions and deterministic Windows-1252 RTF fallback decoding for Node/ICU compatibility.
+
 ## 0.2.0 - 2026-12-04
 ### Added
 - Immutable OKLCH palettes and sRGB export for Python, Node, and Android, with shared vectors and per-platform coverage gates.
