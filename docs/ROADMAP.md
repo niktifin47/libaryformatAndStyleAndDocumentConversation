@@ -1,5 +1,8 @@
 ﻿# Development roadmap (10 stages)
 
+For the approved follow-up planning objectives and milestones, see
+[Objectives I-T](OBJECTIVES_I_T.md).
+
 ## Stage 1 - Stabilize and release current fixes
 - [x] Shipped [v0.2.0](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/tag/v0.2.0) with a Python wheel, source archive, Windows CLI ZIP, and checksums.
 - [x] Added CLI version and diagnostics commands, Android capability discovery, RTF regression coverage, and [release guidance](../CONTRIBUTING.md).
