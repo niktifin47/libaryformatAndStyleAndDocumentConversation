@@ -1,0 +1,250 @@
+# Proposed objectives I-T
+
+This roadmap records twelve approved planning objectives, each with twelve
+milestones. The milestones are investigation or implementation candidates,
+not claims that every behavior is defective. Objectives E-H have already
+been completed. The PDF investigation in
+[#92](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/92)
+and its parent [#82](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/82)
+remain open; objective I breaks that investigation into smaller tasks without
+replacing those issues.
+
+Priorities indicate relative consumer impact: P1 is recommended before P2.
+Within each objective, establish evidence before proposing a behavior change.
+Do not introduce a breaking change without separate approval.
+
+## Shared completion criteria
+
+- For investigations, record the scope, reproducible evidence, limitations,
+  and a decision. Create implementation work only when evidence warrants it.
+- For implementation, preserve established behavior unless an intentional
+  change is approved; cover normal, boundary, and failure cases with focused
+  tests and update directly affected documentation.
+- Run `python -m ruff check .`, `python -m pytest`, and `python -m build` in
+  `Linux_MacOs_Windows support`. For npm changes also run `npm ci`,
+  `npm run typecheck`, `npm test`, and `npm run build` in `npm package`.
+  For Android changes run `:android:testDebugUnitTest`, `:android:assembleDebug`,
+  and `:android:lintDebug` in `mobile development support`.
+- Do not publish private document contents, secrets, or unsafe sample files.
+  Treat parser limits as guardrails, not a sandbox.
+
+## Objective I: PDF resource safety (P1)
+
+PDF page and text limits apply after parser startup. Existing synthetic
+measurements do not establish hostile-input bounds; use the existing #92
+investigation rather than treating these tasks as a replacement.
+
+1. Define safe, reproducible measurement scope for #92.
+2. Select legally shareable complex PDF samples.
+3. Record sample characteristics without document contents.
+4. Measure Python wall time and peak process memory.
+5. Measure Node wall time and peak process memory.
+6. Measure Android PDF loading on representative devices.
+7. Test oversized page counts and object graphs in isolation.
+8. Test compressed streams and image-heavy samples in isolation.
+9. Record timeout and memory-limit outcomes.
+10. Compare configured limits with observed parser behavior.
+11. Document reproducibility, caveats, and safe isolation.
+12. Propose targeted fixes only for measured problems; reconcile #92 and #82 afterward.
+
+## Objective J: Archive and legacy-input resilience (P1)
+
+ZIP, XML, HTML, and RTF guards and basic fuzz tests already exist. Build on
+the existing Objective D safeguards rather than recreating them.
+
+1. Inventory existing hostile fixtures and coverage gaps.
+2. Add ZIP boundary cases immediately below and above limits.
+3. Check malformed ZIP metadata and truncated entries.
+4. Check duplicate archive entries and document the outcome.
+5. Check XML depth boundaries for supported package parts.
+6. Check malformed XML and premature end-of-file handling.
+7. Check DOCX numbering and styles part limits independently.
+8. Check ODT whitespace and nested content under limits.
+9. Add RTF escaped-brace and nested-destination cases.
+10. Add RTF Unicode and code-page transition cases.
+11. Check HTML depth boundaries and malformed nesting.
+12. Record cross-platform differences and file only reproducible regressions.
+
+## Objective K: Cross-platform contract confidence (P1)
+
+The three implementations are independently maintained, while the shared
+contract fixture contains a small set of conversions.
+
+1. Define which behavior must match and which is platform-specific.
+2. Expand shared UTF-8 and newline cases.
+3. Add headings and adjacent list cases.
+4. Add ordered-list restart cases.
+5. Add shared DOCX tabs and line-break cases.
+6. Add malformed-input error-category cases.
+7. Add resource-limit boundary cases.
+8. Add empty-document and empty-block cases.
+9. Add hidden-character inspection and opt-in cleanup cases.
+10. Add HTML escaping cases for platforms that write HTML.
+11. Verify documented unsupported formats remain gated.
+12. Document intentional differences and run fixtures on each applicable platform.
+
+## Objective L: Text extraction fidelity (P2)
+
+The fidelity matrix already documents table-cell extraction, flattened lists,
+and omitted images. These tasks examine remaining boundaries and do not
+promise layout preservation.
+
+1. Establish representative, redistributable fixtures.
+2. Verify DOCX nested-list flattening order.
+3. Verify list restarts around intervening paragraphs.
+4. Verify table-cell order with empty cells.
+5. Investigate nested tables and document actual behavior.
+6. Verify headers, footers, and footnotes against the stated scope.
+7. Verify tracked insertion/deletion handling.
+8. Verify hyperlinks' visible text and destinations separately.
+9. Verify ODT tabs, spaces, and paragraph order.
+10. Verify RTF Unicode escapes and fallback text.
+11. Verify PDF text ordering on multi-column samples.
+12. Update the fidelity matrix and propose only justified, compatible fixes.
+
+## Objective M: International text and PDF fonts (P2)
+
+npm already supports caller-provided PDF fonts. Python and Android have
+documented built-in-font limitations; do not duplicate closed #115 or #118.
+
+1. Define expected text versus visual fidelity by output format.
+2. Test combining marks across text, HTML, and DOCX.
+3. Test emoji sequences and variation selectors.
+4. Test mixed right-to-left and left-to-right text order.
+5. Test CJK extraction and output with representative fonts.
+6. Test Arabic and Indic text without claiming shaping support.
+7. Test npm embedded-font missing-file errors.
+8. Test npm fonts missing required glyphs.
+9. Evaluate optional Python font embedding against consumer demand.
+10. Evaluate optional Android font embedding against consumer demand.
+11. Document font licensing, shaping, and substitution limits.
+12. Propose compatible font changes only after the evaluations.
+
+## Objective N: Accessible output and presentation (P2)
+
+HTML, DOCX, and PDF use styles, and custom color contrast is not
+automatically checked. Existing formatting remains the baseline.
+
+1. Define an accessibility evaluation checklist for generated output.
+2. Check HTML heading order for representative input.
+3. Check list semantics in generated HTML.
+4. Check document language handling and document current behavior.
+5. Measure built-in palette contrast after sRGB conversion.
+6. Measure custom-palette contrast after harmonization.
+7. Check readable text when backgrounds are printed or disabled.
+8. Check DOCX headings and lists in common viewers.
+9. Evaluate PDF reading order and text extraction.
+10. Evaluate whether tagged PDF is feasible without breaking output.
+11. Document current accessibility limitations and caller responsibilities.
+12. Prioritize fixes using actual findings and representative tests.
+
+## Objective O: Reliable CLI automation (P2)
+
+Both CLIs already support JSON errors, pipes, overrides, and batches.
+Batch conversion currently stops after failure without rolling back earlier
+outputs.
+
+1. Specify current batch partial-success behavior with examples.
+2. Test preflight name collisions and existing destinations.
+3. Test a failure after one successful batch output.
+4. Test unwritable output directories.
+5. Test binary stdin/stdout with empty and truncated input.
+6. Test interrupted pipes and nonzero exit codes.
+7. Test JSON error records for supported handled failures.
+8. Verify warning output does not corrupt binary stdout.
+9. Test explicit format overrides against misleading extensions.
+10. Check paths with spaces and non-ASCII characters on supported systems.
+11. Evaluate opt-in rollback only if partial output causes real problems.
+12. Update the CLI guide with verified automation recipes.
+
+## Objective P: Public API compatibility and errors (P1)
+
+The three libraries expose capability, error, and resource-limit contracts.
+Keeping those contracts stable matters to downstream developers.
+
+1. Inventory public exports and supported signatures.
+2. Record current exception inheritance and error categories.
+3. Test unsupported extensions and missing optional dependencies.
+4. Test invalid options without changing existing defaults.
+5. Test positive-integer resource-limit boundaries.
+6. Verify byte versus Unicode-code-point accounting.
+7. Test malformed UTF-8 and error context.
+8. Verify format capability results match actual supported operations.
+9. Test lazy optional imports without installed PDF dependencies.
+10. Exercise Python and TypeScript APIs from built packages.
+11. Document compatibility and deprecation criteria for future changes.
+12. Add a consumer regression case for any confirmed API defect.
+
+## Objective Q: Performance and resource observability (P2)
+
+The existing roadmap calls for benchmarks; synthetic PDF numbers are not
+general performance guarantees. Hostile PDF measurements depend on objective I.
+
+1. Define representative non-sensitive benchmark inputs.
+2. Measure small and large plain-text conversion.
+3. Measure DOCX extraction and rendering separately.
+4. Measure ODT and RTF extraction where supported.
+5. Measure HTML and Markdown parsing separately.
+6. Measure output generation by format.
+7. Record peak process memory, not just language heap.
+8. Measure repeated conversions for resource retention.
+9. Compare platform results without assuming identical hardware.
+10. Document stdio buffering and batch memory behavior.
+11. Agree on meaningful regression budgets before enforcing them.
+12. Add only stable, bounded performance checks to automation.
+
+## Objective R: Test and CI reliability (P1)
+
+Platform coverage gates and fuzz tests already exist. Android emulator tests
+are documented but were intentionally deferred from CI.
+
+1. Inventory current shared fixtures and platform-specific gaps.
+2. Make new fixtures deterministic and redistributable.
+3. Test CI change detection for shared fixture changes.
+4. Verify required-check behavior for skipped platforms.
+5. Check coverage reports for subprocess execution.
+6. Exercise installed Python wheel in a clean environment.
+7. Exercise packed npm exports on supported Node versions.
+8. Exercise Android integration in a consumer project.
+9. Collect repeated emulator boot and test timings.
+10. Measure emulator flakiness before proposing CI execution.
+11. Retain actionable failure artifacts without sensitive documents.
+12. Document local reproduction steps for verified CI failures.
+
+## Objective S: Release and distribution confidence (P1)
+
+Release provenance and SBOMs already exist. npm publication and WinGet
+submission remain maintainer-controlled, and source-archive reproducibility
+has not been established.
+
+1. Verify the release checklist against current artifacts.
+2. Test wheel and source-archive installation independently.
+3. Verify release checksums against downloaded artifacts.
+4. Verify wheel and Windows ZIP attestations.
+5. Check SBOM contents and known inventory limitations.
+6. Repeat independent wheel builds with pinned inputs.
+7. Investigate source-archive timestamp differences.
+8. Document whether reproducible builds are actually achieved.
+9. Dry-run npm package contents and supported imports.
+10. Verify npm provenance prerequisites without publishing.
+11. Validate generated WinGet manifests without submitting them.
+12. Review Android distribution demand before revisiting the documented source-inclusion decision.
+
+## Objective T: Project governance and documentation accuracy (P1)
+
+The project contains completed work, an open PDF investigation, and older
+milestones whose state may not reflect their issue status. Changes to existing
+GitHub resources require approval.
+
+1. Inventory open objectives, issues, and repository milestones.
+2. Check closed issues against merged code, not PR descriptions alone.
+3. Identify milestones with no open issues for human review.
+4. Verify #92 remains the sole open D milestone issue.
+5. Reconcile roadmap statements with merged E-H work.
+6. Separate released behavior from unreleased `main` behavior.
+7. Check examples against built package APIs.
+8. Check format and fidelity documentation against fixtures.
+9. Check error and resource-limit documentation against contracts.
+10. Define a consistent evidence standard for marking work complete.
+11. Propose, but do not automatically apply, milestone status changes.
+12. Review priorities quarterly or when significant consumer evidence changes.
