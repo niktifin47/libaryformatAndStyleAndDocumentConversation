@@ -1,7 +1,9 @@
 ﻿# Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-09
 ### Added
+- Python and Node CLI features including JSON errors, stdin/stdout conversion, batch processing, custom style files, and theme previews.
+- Document conversion and developer API improvements across Python, Node, and Android, including typed conversion errors and additional resource limits.
 - Objective D archive compression-ratio and XML/HTML/RTF nesting safeguards, shared hostile-input fixtures, and parser timing/fuzz regressions.
 - PDF resource measurement tooling and process-isolation guidance. Hostile-PDF worst-case profiling remains open.
 - Output fidelity and Unicode rendering (Objective F): optional embedded TTF/OTF fonts for npm PDF output (`pdfFonts`), shared PDF Unicode, RTL, combining-mark/ZWJ, and background/accent regression fixtures across Python, npm, and Android, golden HTML escaping snapshots, and a README conversion fidelity matrix.
