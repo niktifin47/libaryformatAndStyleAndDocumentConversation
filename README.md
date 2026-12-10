@@ -253,10 +253,10 @@ integer; invalid values raise `InvalidOptionError` in Python/Node.js or
 
 ## npm and Node.js
 
-The `npm package` directory contains a native TypeScript implementation for Node.js 22.13 or later, named `@niktfin42/api-format-fix`. It has no Python dependency and supports the same input and output formats, presets, color schemes, hidden-character scan, and resource limits as the Python package, through an asynchronous API:
+The `npm package` directory contains a native TypeScript implementation for Node.js 22.13 or later, named `@niktifin42/api-format-fix`. It has no Python dependency and supports the same input and output formats, presets, color schemes, hidden-character scan, and resource limits as the Python package, through an asynchronous API:
 
 ```ts
-import { formatFile } from "@niktfin42/api-format-fix";
+import { formatFile } from "@niktifin42/api-format-fix";
 
 await formatFile("resume.cv", "resume.pdf", { preset: "formal", colorScheme: "navy" });
 ```
@@ -270,7 +270,7 @@ DOCX, ODT, and RTF need no extra packages; PDF input and output use the optional
 | Windows x64 | Python package, plus a self-contained CLI EXE distributed inside a ZIP. Keep the ZIP as the only native artifact for now; MSI installation/update lifecycle and x86 dependency packaging are not justified by current demand. |
 | Linux | Python package. CI checks Ubuntu 22.04/24.04, Debian, Fedora, and Arch Linux containers; distro installers and desktop-environment integrations are not provided. |
 | macOS | Python package, covered by the CI OS matrix. No native macOS installer is provided. |
-| npm / Node.js | Native TypeScript package `@niktfin42/api-format-fix` in `npm package` (Node.js 22.13 or later). Publishing it to npm is a maintainer-approved GitHub Actions step. |
+| npm / Node.js | Native TypeScript package `@niktifin42/api-format-fix` in `npm package` (Node.js 22.13 or later). Publishing it to npm is a maintainer-approved GitHub Actions step. |
 | iOS | No iOS runtime or native package is provided. |
 | Android / Kotlin | Native Kotlin Android library in `mobile development support/android` (minimum SDK 23). It is not published to Maven Central. |
 

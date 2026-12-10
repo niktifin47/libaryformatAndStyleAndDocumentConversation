@@ -59,7 +59,7 @@ jobs:
           test "$CONFIRM" = "publish"
           [[ "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]
           [[ "$DIST_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
-          test "$(npm pkg get name --json)" = '"@niktfin42/api-format-fix"'
+          test "$(npm pkg get name --json)" = '"@niktifin42/api-format-fix"'
           test "$(npm pkg get version --json)" = "\"$EXPECTED_VERSION\""
       - run: npm ci
       - run: npm run typecheck

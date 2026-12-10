@@ -1,4 +1,4 @@
-# @niktfin42/api-format-fix
+# @niktifin42/api-format-fix
 
 Extract text from common document formats and restyle it with reusable presets, in Node.js. This is the native TypeScript port of the [Python library](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation#readme); it has no Python dependency.
 
@@ -9,7 +9,7 @@ It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF
 The published package requires Node.js 22.13 or later, whether you use ESM `import` or CommonJS `require()`.
 
 ```shell
-npm install @niktfin42/api-format-fix
+npm install @niktifin42/api-format-fix
 ```
 
 Everything except PDF works with that one install. PDF support uses optional peer dependencies that are loaded only when a PDF is read or written:
@@ -23,7 +23,7 @@ A missing optional package raises a `MissingDependencyError` naming the package 
 ## Quick start
 
 ```ts
-import { formatContent, formatFile } from "@niktfin42/api-format-fix";
+import { formatContent, formatFile } from "@niktifin42/api-format-fix";
 
 await formatFile("resume.cv", "resume.pdf", { preset: "formal", colorScheme: "navy" });
 
@@ -39,7 +39,7 @@ const markdown = await formatContent(docx, ".docx", ".md");
 Command line:
 
 ```shell
-npx @niktfin42/api-format-fix resume.md resume.docx --preset friendly
+npx @niktifin42/api-format-fix resume.md resume.docx --preset friendly
 api-format-fix resume.pdf resume.html --color-scheme teal --max-input-bytes 20000000
 api-format-fix --list-presets
 api-format-fix --diagnostics
@@ -109,7 +109,7 @@ const pdf = await formatContent(text, ".md", ".pdf", {
 ### OKLCH palettes
 
 ```ts
-import { OklchColor, OklchPalette, formatContent } from "@niktfin42/api-format-fix";
+import { OklchColor, OklchPalette, formatContent } from "@niktifin42/api-format-fix";
 
 const ink = new OklchColor(0.25, 0.02, 250);
 const teal = new OklchColor(0.7, 0.1, 180);

@@ -256,9 +256,9 @@ approval for the exact commit, package version, registry, and dist-tag before
 publishing or configuring a publisher. Do the following from `npm package`
 on a clean, reviewed checkout with passing CI:
 
-1. Confirm `@niktfin42/api-format-fix` and the intended version in
+1. Confirm `@niktifin42/api-format-fix` and the intended version in
    `package.json` and `package-lock.json`. Check the public registry with
-   `npm view @niktfin42/api-format-fix versions --json --registry=https://registry.npmjs.org`.
+   `npm view @niktifin42/api-format-fix versions --json --registry=https://registry.npmjs.org`.
    An existing version cannot be reused. If the registry returns 404, confirm
    that this is the first release and that the maintainer controls the scope.
    Do not treat other registry errors as confirmation that a version is unused.
