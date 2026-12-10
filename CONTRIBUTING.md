@@ -256,9 +256,9 @@ approval for the exact commit, package version, registry, and dist-tag before
 publishing or configuring a publisher. Do the following from `npm package`
 on a clean, reviewed checkout with passing CI:
 
-1. Confirm `@niktifin47/api-format-fix` and the intended version in
+1. Confirm `@niktfin42/api-format-fix` and the intended version in
    `package.json` and `package-lock.json`. Check the public registry with
-   `npm view @niktifin47/api-format-fix versions --json --registry=https://registry.npmjs.org`.
+   `npm view @niktfin42/api-format-fix versions --json --registry=https://registry.npmjs.org`.
    An existing version cannot be reused. If the registry returns 404, confirm
    that this is the first release and that the maintainer controls the scope.
    Do not treat other registry errors as confirmation that a version is unused.
@@ -281,7 +281,11 @@ on a clean, reviewed checkout with passing CI:
      `npm publish --access public --tag latest --registry=https://registry.npmjs.org`;
      use an approved non-`latest` tag for a prerelease. A local publish can
      bootstrap a new package, but `--provenance` requires supported hosted CI.
-   - **With provenance:** Build and publish the public package from the matching
+   - **With provenance:** Use the `Publish npm package` workflow, which builds and
+     publishes from the matching public repository with an approved exact version
+     and dist-tag. It uses the repository's `NPM_TOKEN` secret and requests
+     `id-token: write` only for publication. Alternatively, build and publish the
+     public package from the matching
      public repository on a GitHub-hosted runner. `repository.url` must match
      the actual GitHub repository, not a redirect or a fork. Grant `id-token: write`
      only to the separately approved publish job. For an existing package,

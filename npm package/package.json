@@ -1,5 +1,5 @@
 {
-  "name": "@niktifin47/api-format-fix",
+  "name": "@niktfin42/api-format-fix",
   "version": "0.3.0",
   "description": "Extract, restyle, and convert text across common document formats in Node.js.",
   "keywords": [
@@ -15,14 +15,14 @@
   ],
   "license": "BSD-3-Clause",
   "author": "niktifin47",
-  "homepage": "https://github.com/niktifin47/document-format-toolkit/tree/main/npm%20package#readme",
+  "homepage": "https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/tree/main/npm%20package#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation.git",
     "directory": "npm package"
   },
   "bugs": {
-    "url": "https://github.com/niktifin47/document-format-toolkit/issues"
+    "url": "https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues"
   },
   "type": "module",
   "engines": {

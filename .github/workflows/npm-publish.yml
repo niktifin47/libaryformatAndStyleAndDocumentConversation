@@ -1,0 +1,68 @@
+name: Publish npm package
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact package version to publish
+        required: true
+        default: "0.3.0"
+        type: string
+      dist_tag:
+        description: npm dist-tag
+        required: true
+        default: latest
+        type: string
+      confirm:
+        description: Type publish to approve this exact release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: npm package
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.18.0"
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: npm package/package-lock.json
+      - name: Validate release inputs
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          test "$CONFIRM" = "publish"
+          [[ "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]
+          [[ "$DIST_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          test "$(npm pkg get name --json)" = '"@niktfin42/api-format-fix"'
+          test "$(npm pkg get version --json)" = "\"$EXPECTED_VERSION\""
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm pack --dry-run --json
+      - name: Publish package
+        env:
+          DIST_TAG: ${{ inputs.dist_tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          test -n "$NODE_AUTH_TOKEN"
+          npm publish --provenance --access public --tag="$DIST_TAG" \
+            --registry=https://registry.npmjs.org

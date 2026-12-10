@@ -34,7 +34,7 @@ except ApiFormatFixError as exc:
 A library-error handler is not a catch-all. Keep separate handling for
 filesystem `OSError` failures and invalid input argument types (`TypeError`).
 
-## npm (`@niktifin47/api-format-fix`)
+## npm (`@niktfin42/api-format-fix`)
 
 The `v0.2.0` public API already exports `ApiFormatFixError`,
 `UnsupportedFormatError`, `InvalidOptionError`, `MissingDependencyError`,

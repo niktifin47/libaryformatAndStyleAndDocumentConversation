@@ -1,7 +1,7 @@
 # Generated public API reference
 
 The public entry points are Python's `api_format_fix`, npm's
-`@niktifin47/api-format-fix`, and Android's `com.niktifin47.apiformatfix`.
+`@niktfin42/api-format-fix`, and Android's `com.niktifin47.apiformatfix`.
 The references below are generated from source signatures and documentation
 comments, rather than maintained as a separate list of signatures.
 
