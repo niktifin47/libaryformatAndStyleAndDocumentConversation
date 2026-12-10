@@ -42,6 +42,14 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: npm
           cache-dependency-path: npm package/package-lock.json
+      - name: Validate npm identity
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          test -n "$NODE_AUTH_TOKEN"
+          identity="$(npm whoami --registry=https://registry.npmjs.org)"
+          echo "Authenticated npm account: $identity"
+          test "$(npm pkg get name --json)" = "\"@$identity/api-format-fix\""
       - name: Validate release inputs
         env:
           CONFIRM: ${{ inputs.confirm }}
