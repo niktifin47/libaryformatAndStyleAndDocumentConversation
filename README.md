@@ -1,8 +1,19 @@
 # API Format Fix
 
-API Format Fix is a cross-platform Python library and command-line tool that extracts text from common document formats and applies reusable styles. It supports Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF as inputs and converts extracted text to Markdown, HTML, DOCX, or PDF.
+API Format Fix is a cross-platform document conversion and restyling toolkit for Python, Node.js/TypeScript, and Android/Kotlin. It extracts usable text and document structure, applies reusable visual styles, and converts between Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF. Format availability varies by platform; the current capability matrix below lists each implementation's support.
 
-The initial release focuses on reliable text extraction and consistent restyling. Converting an existing DOCX or PDF extracts its text; DOCX table cell text is emitted in row order as separate paragraphs, but page layout, table layout, images, and advanced formatting are not preserved.
+## Feature overview
+
+- **Document conversion:** file and in-memory conversion through Python and TypeScript APIs, Kotlin/Android overloads, and Python/Node.js CLIs.
+- **Broad format support:** Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, and DOCX/PDF readers plus Markdown, CV, HTML, DOCX, and PDF output, with platform-specific capability discovery.
+- **Reusable styling:** `formal` and `friendly` presets, custom templates and colors, 100 spectrum palettes, supported font selection, and immutable OKLCH palettes with sRGB export and hue harmonization.
+- **CLI automation:** JSON errors, stdin/stdout, explicit format overrides, batch output directories, custom style files, theme previews, diagnostics, version reporting, and debug traces.
+- **Developer APIs:** `format_file` / `formatFile`, `format_content` / `formatContent`, parsing and rendering helpers, `inspect_file` / `inspectFile`, hidden-character cleanup, and shared format-capability models.
+- **Unicode and fidelity handling:** semantic headings and lists, DOCX list numbering, escaped Markdown from non-Markdown input, escaped HTML, non-white document backgrounds, bold accent text, and optional caller-provided PDF fonts in the npm package.
+- **Safer processing:** strict UTF-8 handling, configurable input/PDF/text/archive limits, ZIP expansion and compression safeguards, nesting limits, invisible-character inspection, typed cross-platform errors, and explicit optional-dependency errors.
+- **Distribution and release support:** Python/PyPI packaging, npm packaging, an Android Gradle library, a self-contained Windows CLI ZIP, SBOMs, checksums, signed build provenance, CodeQL, and cross-platform CI.
+
+Conversion is text- and structure-oriented rather than a full-fidelity document renderer. It does not preserve original page or table layout, embedded images, advanced formatting, or PDF OCR. The fidelity matrix below explains what content is retained for each conversion.
 
 ## Install
 
