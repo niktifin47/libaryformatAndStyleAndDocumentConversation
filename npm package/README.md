@@ -1,15 +1,15 @@
-# @niktifin47/api-format-fix
+# @niktifin42/api-format-fix
 
-Extract text from common document formats and restyle it with reusable presets, in Node.js. This is the native TypeScript port of the [Python library](https://github.com/niktifin47/document-format-toolkit#readme); it has no Python dependency.
+Extract text from common document formats and restyle it with reusable presets, in Node.js. This is the native TypeScript port of the [Python library](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation#readme); it has no Python dependency.
 
-It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF, and writes Markdown, CV, HTML, DOCX, or PDF. Conversion extracts **text and headings/lists only**; original page layout, images, tables, and advanced formatting are not preserved.
+It reads Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF, and writes Markdown, CV, HTML, DOCX, or PDF. Conversion extracts **text and headings/lists only**; DOCX table cell text is emitted in row order as separate paragraphs, while images and their alt text are omitted and original page layout, table layout, and advanced formatting are not preserved.
 
 ## Install
 
 The published package requires Node.js 22.13 or later, whether you use ESM `import` or CommonJS `require()`.
 
 ```shell
-npm install @niktifin47/api-format-fix
+npm install @niktifin42/api-format-fix
 ```
 
 Everything except PDF works with that one install. PDF support uses optional peer dependencies that are loaded only when a PDF is read or written:
@@ -23,7 +23,7 @@ A missing optional package raises a `MissingDependencyError` naming the package 
 ## Quick start
 
 ```ts
-import { formatContent, formatFile } from "@niktifin47/api-format-fix";
+import { formatContent, formatFile } from "@niktifin42/api-format-fix";
 
 await formatFile("resume.cv", "resume.pdf", { preset: "formal", colorScheme: "navy" });
 
@@ -39,7 +39,7 @@ const markdown = await formatContent(docx, ".docx", ".md");
 Command line:
 
 ```shell
-npx @niktifin47/api-format-fix resume.md resume.docx --preset friendly
+npx @niktifin42/api-format-fix resume.md resume.docx --preset friendly
 api-format-fix resume.pdf resume.html --color-scheme teal --max-input-bytes 20000000
 api-format-fix --list-presets
 api-format-fix --diagnostics
@@ -77,6 +77,7 @@ Options for `formatFile` and `formatContent`:
 | `fontFamily` | One of `FONT_FAMILIES`, or any name made of letters, digits, spaces, commas, apostrophes, and hyphens. |
 | `removeHiddenCharacters` | Remove invisible/control characters from extracted text. Off by default. |
 | `resourceLimits` | See [Safety limits](#safety-limits). |
+| `pdfFonts` | Optional regular and bold TTF/OTF file paths to embed in PDF output. |
 
 ```ts
 const pdf = await formatContent(bytes, ".docx", ".pdf", {
@@ -92,12 +93,23 @@ const pdf = await formatContent(bytes, ".docx", ".pdf", {
 | `formal` | Times New Roman | 11 pt | `navy` |
 | `friendly` | Arial | 11 pt | `teal` |
 
-Built-in color schemes are `navy`, `teal`, and 100 generated palettes, `spectrum-001` through `spectrum-100`, identical to the Python package. The library does not bundle font files; font availability depends on the machine opening the output. PDF output uses PDF's built-in Helvetica or Times fonts, so other font names are not embedded, and characters outside Windows-1252 (such as Cyrillic, CJK, and emoji) are written as `?`.
+Built-in color schemes are `navy`, `teal`, and 100 generated palettes, `spectrum-001` through `spectrum-100`, identical to the Python package. The library does not bundle font files. By default, PDF output uses PDF's built-in Helvetica or Times fonts and replaces characters outside Windows-1252 with `?`. To embed a Unicode-capable font and preserve characters it supports, pass font file paths:
+
+```ts
+const pdf = await formatContent(text, ".md", ".pdf", {
+  pdfFonts: {
+    regular: "/path/to/NotoSans-Regular.ttf",
+    bold: "/path/to/NotoSans-Bold.ttf",
+  },
+});
+```
+
+`pdfFonts.regular` is required when the option is used; `bold` is optional and defaults to the regular file. The font files are embedded in the PDF, so recipients do not need them installed. Choose fonts that contain every glyph used in the document. Font files are not included with this package, and PDF output does not perform complex-script shaping. RTL text remains in logical Unicode order in text, HTML, and DOCX output.
 
 ### OKLCH palettes
 
 ```ts
-import { OklchColor, OklchPalette, formatContent } from "@niktifin47/api-format-fix";
+import { OklchColor, OklchPalette, formatContent } from "@niktifin42/api-format-fix";
 
 const ink = new OklchColor(0.25, 0.02, 250);
 const teal = new OklchColor(0.7, 0.1, 180);
@@ -131,6 +143,8 @@ All library errors extend `ApiFormatFixError`: `DocumentParseError` (malformed o
 
 Document input is untrusted. Text is escaped before it is written to HTML, DOCX XML, or PDF, and extracted text is scanned for invisible characters (bidirectional controls, zero-width characters, unusual whitespace). Findings are emitted as a Node.js `HiddenCharacterWarning` and returned by `inspectFile`/`inspectDocument`; text is only changed when you pass `removeHiddenCharacters`.
 
+When converting non-Markdown input to Markdown, markup punctuation in text blocks is backslash-escaped. Markdown and CV input retain their existing markup.
+
 ```ts
 await formatFile("input.pdf", "output.html", {
   resourceLimits: { maxInputBytes: 20_000_000, maxPdfPages: 200, maxTextChars: 2_000_000, maxDecompressedBytes: 40_000_000, maxTotalDecompressedBytes: 80_000_000 },
@@ -146,7 +160,7 @@ The formats, presets, palettes, safety scan, and error behavior match the Python
 - The API is asynchronous and uses `camelCase` names and an options object.
 - DOCX and ODT are read and DOCX is written without extra packages; only PDF needs optional packages (`pdfkit` to write, `pdfjs-dist` to read).
 - HTML is tokenized by `htmlparser2`, so `<br>` is always a single line break and malformed nesting follows HTML5 implied-close rules.
-- RTF `\par` behavior merges consecutive paragraphs as in Python. Unknown declared code pages fall back to Windows-1252.
+- RTF `\par` behavior merges consecutive paragraphs as in Python. Unknown declared code pages fall back to Windows-1252, including deterministic decoding of bytes 0x80-0x9F across Node/ICU versions.
 - DOCX numbering definitions preserve ordered versus bulleted list type; separate numbering instances are represented in HTML, DOCX, and PDF output and by explicit numeric markers in Markdown. Nested list levels are flattened. Text inside DOCX tables is extracted as separate paragraphs, and separate ordered lists in DOCX output retain their start value (defaulting to 1).
 - Characters XML or the built-in PDF fonts cannot represent are replaced (`U+FFFD` in DOCX, `?` in PDF).
 - `maxDecompressedBytes` is an additional limit.

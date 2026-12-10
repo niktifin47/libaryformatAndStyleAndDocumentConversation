@@ -55,6 +55,22 @@ The check compares source versions to the latest release heading; it does not
 validate Git tags, require a version to be published, or change the release
 workflow. npm publication remains separate from the GitHub/PyPI release.
 
+## Android Maven Central releases
+
+The Android release version is set independently in
+`mobile development support/android/build.gradle.kts`. Update it before each
+release; Maven Central versions cannot be overwritten. Confirm that the
+`io.github.niktifin47` namespace is verified and the public GPG key is available
+on a supported keyserver. Configure repository Actions secrets named
+`MAVENCENTRALUSERNAME`, `MAVENCENTRALPASSWORD`, `MAVENSIGNINGKEY` (the complete
+armored private key), and `MAVENSIGNINGPASSWORD`. Never commit these values.
+
+After review and required CI pass on `main`, manually run the **Publish Android
+to Maven Central** workflow on `main`. It tests, lints, builds, signs, uploads,
+and requests publication. Check the Central Portal deployment status and verify
+the released coordinates with an Android consumer. This workflow does not
+create a GitHub Release or publish Python/npm packages.
+
 ## Release workflow permissions
 
 The [tag-triggered release workflow](.github/workflows/release.yml) defaults to
@@ -256,9 +272,9 @@ approval for the exact commit, package version, registry, and dist-tag before
 publishing or configuring a publisher. Do the following from `npm package`
 on a clean, reviewed checkout with passing CI:
 
-1. Confirm `@niktifin47/api-format-fix` and the intended version in
+1. Confirm `@niktifin42/api-format-fix` and the intended version in
    `package.json` and `package-lock.json`. Check the public registry with
-   `npm view @niktifin47/api-format-fix versions --json --registry=https://registry.npmjs.org`.
+   `npm view @niktifin42/api-format-fix versions --json --registry=https://registry.npmjs.org`.
    An existing version cannot be reused. If the registry returns 404, confirm
    that this is the first release and that the maintainer controls the scope.
    Do not treat other registry errors as confirmation that a version is unused.
@@ -281,7 +297,11 @@ on a clean, reviewed checkout with passing CI:
      `npm publish --access public --tag latest --registry=https://registry.npmjs.org`;
      use an approved non-`latest` tag for a prerelease. A local publish can
      bootstrap a new package, but `--provenance` requires supported hosted CI.
-   - **With provenance:** Build and publish the public package from the matching
+   - **With provenance:** Use the `Publish npm package` workflow, which builds and
+     publishes from the matching public repository with an approved exact version
+     and dist-tag. It uses the repository's `NPM_TOKEN` secret and requests
+     `id-token: write` only for publication. Alternatively, build and publish the
+     public package from the matching
      public repository on a GitHub-hosted runner. `repository.url` must match
      the actual GitHub repository, not a redirect or a fork. Grant `id-token: write`
      only to the separately approved publish job. For an existing package,

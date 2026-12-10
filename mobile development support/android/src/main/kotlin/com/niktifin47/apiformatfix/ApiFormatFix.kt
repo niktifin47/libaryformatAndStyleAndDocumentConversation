@@ -239,7 +239,12 @@ object ApiFormatFix {
         if (removeHiddenCharacters) {
             document = removeSuspiciousCharacters(document)
         }
-        return renderText(document, outputSuffix, style)
+        return renderText(
+            document,
+            outputSuffix,
+            style,
+            escapeMarkup = inputSuffix !in setOf(".md", ".cv"),
+        )
     }
 
     /** Convert a Markdown, CV, or plain-text string; text outputs are UTF-8 bytes. */
@@ -374,7 +379,10 @@ object ApiFormatFix {
             document = removeSuspiciousCharacters(document)
         }
         return when (outputSuffix) {
-            ".md", ".cv" -> renderMarkdown(document).toByteArray(Charsets.UTF_8)
+            ".md", ".cv" -> renderMarkdown(
+                document,
+                escapeMarkup = inputSuffix !in setOf(".md", ".cv"),
+            ).toByteArray(Charsets.UTF_8)
             ".html" -> renderHtml(document, style).toByteArray(Charsets.UTF_8)
             ".docx" -> renderDocx(document, style)
             else -> renderPdf(context, document, style)
@@ -628,15 +636,20 @@ object ApiFormatFix {
         return blocks
     }
 
-    private fun renderText(document: List<DocumentBlock>, suffix: String, style: DocumentStyle): String =
-        if (suffix == ".html") renderHtml(document, style) else renderMarkdown(document)
+    private fun renderText(
+        document: List<DocumentBlock>,
+        suffix: String,
+        style: DocumentStyle,
+        escapeMarkup: Boolean = false,
+    ): String = if (suffix == ".html") renderHtml(document, style) else renderMarkdown(document, escapeMarkup)
 
-    private fun renderMarkdown(document: List<DocumentBlock>): String {
+    private fun renderMarkdown(document: List<DocumentBlock>, escapeMarkup: Boolean = false): String {
         val output = mutableListOf<String>()
         var listKind: String? = null
         var listGroup: String? = null
         var orderedNumber = 0
         for (block in document) {
+            val text = if (escapeMarkup) escapeMarkdownText(block.text) else block.text
             if (block.kind == "list_item" || block.kind == "ordered_item") {
                 if (listKind != block.kind || listGroup != block.listGroup) {
                     if (listKind != null) output += ""
@@ -646,9 +659,9 @@ object ApiFormatFix {
                 }
                 if (block.kind == "ordered_item") {
                     orderedNumber++
-                    output += "$orderedNumber. ${block.text}"
+                    output += "$orderedNumber. $text"
                 } else {
-                    output += "- ${block.text}"
+                    output += "- $text"
                 }
                 continue
             }
@@ -659,14 +672,21 @@ object ApiFormatFix {
             }
             if (block.kind.startsWith("heading")) {
                 val level = block.kind.removePrefix("heading").toInt()
-                output += "${"#".repeat(level)} ${block.text}"
+                output += "${"#".repeat(level)} $text"
                 output += ""
             } else {
-                output += block.text
+                output += text
                 output += ""
             }
         }
         return output.joinToString("\n").trimEnd().let { if (it.isEmpty()) "" else "$it\n" }
+    }
+
+    private fun escapeMarkdownText(text: String): String = buildString(text.length) {
+        for (character in text) {
+            if ("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~".contains(character)) append('\\')
+            append(character)
+        }
     }
 
     private fun renderHtml(document: List<DocumentBlock>, style: DocumentStyle): String {
@@ -713,7 +733,7 @@ object ApiFormatFix {
   <title>Formatted document</title>
   <style>
     body { background: ${colors.background}; color: ${colors.text}; font-family: ${template.fontFamily}, sans-serif;
-           font-size: ${template.fontSizePt}pt; line-height: 1.5; max-width: 760px; margin: 3rem auto; padding: 0 1rem; }
+           font-size: ${template.fontSizePt.toString().removeSuffix(".0")}pt; line-height: 1.5; max-width: 760px; margin: 3rem auto; padding: 0 1rem; }
     h1, h2, h3, h4, h5, h6 { color: ${colors.heading}; font-family: ${template.fontFamily}, sans-serif; }
     a, strong { color: ${colors.accent}; }
     code { background: #f3f4f6; padding: 0.1em 0.25em; }
@@ -1489,11 +1509,12 @@ $headings
                         ""
                     }
                 }
-                val spans = strongSpans(prefix + block.text)
+                val pdfText = replaceUnsupportedPdfCharacters(prefix + block.text, font)
+                val spans = strongSpans(pdfText)
                 val lines = if (spans.any { it.strong }) {
                     wrapStyledText(spans, font, boldFont, size, page.mediaBox.width - 108f)
                 } else {
-                    wrapText(prefix + block.text, font, size, page.mediaBox.width - 108f)
+                    wrapText(pdfText, font, size, page.mediaBox.width - 108f)
                         .map { listOf(InlineSpan(it, false)) }
                 }
                 for (line in lines) {
@@ -1518,6 +1539,25 @@ $headings
     }
 
     private data class InlineSpan(val text: String, val strong: Boolean)
+
+    private fun replaceUnsupportedPdfCharacters(text: String, font: PDType1Font): String {
+        val result = StringBuilder(text.length)
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            val character = String(Character.toChars(codePoint))
+            result.append(
+                try {
+                    font.getStringWidth(character)
+                    character
+                } catch (_: IllegalArgumentException) {
+                    "?"
+                },
+            )
+            index += Character.charCount(codePoint)
+        }
+        return result.toString()
+    }
 
     private fun strongSpans(text: String): List<InlineSpan> {
         val spans = mutableListOf<InlineSpan>()

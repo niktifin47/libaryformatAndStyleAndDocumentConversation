@@ -1,9 +1,9 @@
 # Migrating conversion error handling for Objective E
 
-**Status:** This is an upgrade guide, not a release announcement. The
-`v0.2.0` tag and the Objective G base (`ce9da9c`) do not contain Objective E's
-new Python and Android exception classes. Use the new names only after
-confirming that your installed version or pinned Android source includes them.
+**Status:** LFSDC 0.3.0 includes Objective E's new Python exception classes.
+The `v0.2.0` tag and the Objective G base (`ce9da9c`) do not contain the new
+Python or Android exception classes. For Android, confirm that your pinned
+source revision includes them before using the new names.
 
 ## Python (`LFSDC`, imported as `api_format_fix`)
 
@@ -34,7 +34,7 @@ except ApiFormatFixError as exc:
 A library-error handler is not a catch-all. Keep separate handling for
 filesystem `OSError` failures and invalid input argument types (`TypeError`).
 
-## npm (`@niktifin47/api-format-fix`)
+## npm (`@niktifin42/api-format-fix`)
 
 The `v0.2.0` public API already exports `ApiFormatFixError`,
 `UnsupportedFormatError`, `InvalidOptionError`, `MissingDependencyError`,

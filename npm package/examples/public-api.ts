@@ -2,7 +2,7 @@ import {
   ResourceLimitError,
   formatContent,
   getFormatCapabilities,
-} from "@niktifin47/api-format-fix";
+} from "@niktifin42/api-format-fix";
 import assert from "node:assert/strict";
 
 const source = "# Project update\n\n**Ready to share.**";

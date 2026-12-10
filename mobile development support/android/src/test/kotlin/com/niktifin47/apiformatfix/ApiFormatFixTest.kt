@@ -93,7 +93,7 @@ class ApiFormatFixTest {
         assertTrue("&amp;" in documentXml.orEmpty())
         assertTrue("<script>" !in documentXml.orEmpty())
         assertEquals(
-            "$source\n",
+            """\<script\>alert\(1\)\<\/script\> \& \"quoted\" \'apostrophe\' café""" + "\n",
             ApiFormatFix.formatContent(context, docx, "docx", "md").toString(Charsets.UTF_8),
         )
     }
@@ -158,7 +158,7 @@ class ApiFormatFixTest {
 
         val markdown = ApiFormatFix.formatContent(context, source, "docx", "md")
             .toString(Charsets.UTF_8)
-        assertEquals("café <script>alert(1)</script>\n", markdown)
+        assertEquals("café \\<script\\>alert\\(1\\)\\<\\/script\\>\n", markdown)
 
         val html = ApiFormatFix.formatContent(context, source, "docx", "html")
             .toString(Charsets.UTF_8)
@@ -239,7 +239,7 @@ class ApiFormatFixTest {
     }
 
     @Test
-    fun pdfOutputSupportsWinAnsiAndRejectsUnsupportedUnicode() {
+    fun pdfOutputSupportsWinAnsiAndSafelyReplacesUnsupportedUnicode() {
         val context = RuntimeEnvironment.getApplication()
         val hostileText = """<b>literal</b> & <script>alert(1)</script> café"""
         val hostilePdf = ApiFormatFix.formatContent(context, hostileText, "md", "pdf")
@@ -259,10 +259,12 @@ class ApiFormatFixTest {
             .trim()
         assertEquals("café € — “quoted”", extracted)
 
-        for (text in listOf("Привет", "😀")) {
-            assertThrows(IllegalArgumentException::class.java) {
-                ApiFormatFix.formatContent(context, text, "md", "pdf")
-            }
+        for ((text, expected) in listOf("Привет" to "??????", "😀" to "?")) {
+            val unsupported = ApiFormatFix.formatContent(context, text, "md", "pdf")
+            val replaced = PDDocument.load(ByteArrayInputStream(unsupported))
+                .use(PDFTextStripper()::getText)
+                .trim()
+            assertEquals(expected, replaced)
         }
     }
 

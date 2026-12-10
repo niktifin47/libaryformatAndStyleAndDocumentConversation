@@ -1,8 +1,19 @@
 # API Format Fix
 
-API Format Fix is a cross-platform Python library and command-line tool that extracts text from common document formats and applies reusable styles. It supports Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF as inputs and converts extracted text to Markdown, HTML, DOCX, or PDF.
+API Format Fix is a cross-platform document conversion and restyling toolkit for Python, Node.js/TypeScript, and Android/Kotlin. It extracts usable text and document structure, applies reusable visual styles, and converts between Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF. Format availability varies by platform; the current capability matrix below lists each implementation's support.
 
-The initial release focuses on reliable text extraction and consistent restyling. Converting an existing DOCX or PDF extracts its text; it does not preserve the original page layout, images, tables, or advanced formatting.
+## Feature overview
+
+- **Document conversion:** file and in-memory conversion through Python and TypeScript APIs, Kotlin/Android overloads, and Python/Node.js CLIs.
+- **Broad format support:** Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, and DOCX/PDF readers plus Markdown, CV, HTML, DOCX, and PDF output, with platform-specific capability discovery.
+- **Reusable styling:** `formal` and `friendly` presets, custom templates and colors, 100 spectrum palettes, supported font selection, and immutable OKLCH palettes with sRGB export and hue harmonization.
+- **CLI automation:** JSON errors, stdin/stdout, explicit format overrides, batch output directories, custom style files, theme previews, diagnostics, version reporting, and debug traces.
+- **Developer APIs:** `format_file` / `formatFile`, `format_content` / `formatContent`, parsing and rendering helpers, `inspect_file` / `inspectFile`, hidden-character cleanup, and shared format-capability models.
+- **Unicode and fidelity handling:** semantic headings and lists, DOCX list numbering, escaped Markdown from non-Markdown input, escaped HTML, non-white document backgrounds, bold accent text, and optional caller-provided PDF fonts in the npm package.
+- **Safer processing:** strict UTF-8 handling, configurable input/PDF/text/archive limits, ZIP expansion and compression safeguards, nesting limits, invisible-character inspection, typed cross-platform errors, and explicit optional-dependency errors.
+- **Distribution and release support:** Python/PyPI packaging, npm packaging, an Android Gradle library, a self-contained Windows CLI ZIP, SBOMs, checksums, signed build provenance, CodeQL, and cross-platform CI.
+
+Conversion is text- and structure-oriented rather than a full-fidelity document renderer. It does not preserve original page or table layout, embedded images, advanced formatting, or PDF OCR. The fidelity matrix below explains what content is retained for each conversion.
 
 ## Install
 
@@ -34,7 +45,7 @@ from its configured package index.
 For a tagged GitHub release, install the wheel directly from GitHub:
 
 ```shell
-python -m pip install "LFSDC[all] @ https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/download/v0.2.0/lfsdc-0.2.0-py3-none-any.whl"
+python -m pip install "LFSDC[all] @ https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/download/v0.3.0/lfsdc-0.3.0-py3-none-any.whl"
 ```
 
 ## Quick start
@@ -113,11 +124,42 @@ Supported inputs: `.md`, `.cv`, `.txt`, `.html`, `.rst`, `.tex`, `.rtf`, `.odt`,
 
 Supported outputs: `.md`, `.cv`, `.html`, `.docx`, and `.pdf`.
 
+### Conversion fidelity matrix
+
+Each cell describes the input content available to that output renderer. `Text`
+means extracted text only; `Headings` means recognized heading structure is
+available; `Lists` means recognized list structure is available. The target
+renderer restyles that content rather than retaining source styling or layout.
+Rows marked `†` are unsupported as input on Android.
+
+| Input \ output | `.md` | `.cv` | `.html` | `.docx` | `.pdf` |
+| --- | --- | --- | --- | --- | --- |
+| `.md` | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists |
+| `.cv` | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists |
+| `.txt` | Text + recognized headings/lists | Text + recognized headings/lists | Text + recognized headings/lists | Text + recognized headings/lists | Text + recognized headings/lists |
+| `.html`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
+| `.rst`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
+| `.tex`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
+| `.rtf`† | Text only | Text only | Text only | Text only | Text only |
+| `.odt`† | Text only | Text only | Text only | Text only | Text only |
+| `.docx` | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists |
+| `.pdf` | Text layer only | Text layer only | Text layer only | Text layer only | Text layer only |
+
+Markdown/CV outputs represent recognized structure with Markdown syntax. HTML
+output uses escaped text and semantic elements; DOCX/PDF output rebuilds
+paragraphs, headings, lists, and selected colors. DOCX table cells are emitted
+as separate paragraphs and images are omitted. PDF input has no OCR, and PDF
+output depends on the selected font's glyph coverage; unsupported glyphs may be
+replaced with placeholders. Android supports only `.md`, `.cv`, `.txt`, `.docx`,
+and `.pdf` as inputs.
+
+When converting non-Markdown input to Markdown, punctuation that could be interpreted as markup is backslash-escaped in text blocks. Markdown and CV input retain their existing markup.
+
 HTML, reStructuredText, and TeX readers extract common visible text and headings; they do not preserve layout or every markup construct. Python and npm HTML readers decode character references and omit `<head>`, `<script>`, `<style>`, `<template>`, and comments. Android does not read HTML input.
 
 RTF and ODT readers preserve extracted text only. RTF honors supported ANSI code pages, falls back to Windows-1252 for unknown declarations, and tolerates malformed legacy byte sequences.
 
-DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, images, tables, embedded content, or advanced formatting. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops.
+DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, table layout, images, embedded content, or advanced formatting. DOCX table cell text is extracted in row order as separate paragraphs. Embedded images and their alt text are omitted. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops.
 
 PDF input rejects encrypted PDFs with a contextual error. A scanned PDF without a text layer produces empty text; OCR is not included. Python-generated PDF list bullets extract as visible bullet characters, not control characters.
 
@@ -157,8 +199,8 @@ val pdf = ApiFormatFix.formatContent(
 ```
 
 Text input/output uses `formatText`; `formatContent` handles byte input and output, including DOCX and PDF. PDF support uses PDFBox Android.
-See [Android integration](docs/ANDROID_INTEGRATION.md) for adding the library
-to an application as a local Gradle module.
+See [Android integration](docs/ANDROID_INTEGRATION.md) for local Gradle module
+integration and the Maven Central release coordinates.
 
 `ApiFormatFix.getFormatCapabilities()` returns an immutable map keyed by file
 extension. Each `FormatCapability` reports whether Android can read and write
@@ -191,7 +233,7 @@ val markdown = ApiFormatFix.formatContent(
 )
 ```
 
-All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml`, `word/styles.xml`, and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. ZIP compression ratios above 900:1, more than 10,000 entries, and central directories larger than 16 MiB are rejected. DOCX XML nesting is capped at 256 levels. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
+All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml`, `word/styles.xml`, and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. ZIP compression ratios above 900:1, more than 10,000 entries, and central directories larger than 16 MiB are rejected. DOCX XML nesting is capped at 256 levels. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
 
 ### Resource limit names and units
 
@@ -211,10 +253,10 @@ integer; invalid values raise `InvalidOptionError` in Python/Node.js or
 
 ## npm and Node.js
 
-The `npm package` directory contains a native TypeScript implementation for Node.js 22.13 or later, named `@niktifin47/api-format-fix`. It has no Python dependency and supports the same input and output formats, presets, color schemes, hidden-character scan, and resource limits as the Python package, through an asynchronous API:
+The `npm package` directory contains a native TypeScript implementation for Node.js 22.13 or later, named `@niktifin42/api-format-fix`. It has no Python dependency and supports the same input and output formats, presets, color schemes, hidden-character scan, and resource limits as the Python package, through an asynchronous API:
 
 ```ts
-import { formatFile } from "@niktifin47/api-format-fix";
+import { formatFile } from "@niktifin42/api-format-fix";
 
 await formatFile("resume.cv", "resume.pdf", { preset: "formal", colorScheme: "navy" });
 ```
@@ -228,9 +270,9 @@ DOCX, ODT, and RTF need no extra packages; PDF input and output use the optional
 | Windows x64 | Python package, plus a self-contained CLI EXE distributed inside a ZIP. Keep the ZIP as the only native artifact for now; MSI installation/update lifecycle and x86 dependency packaging are not justified by current demand. |
 | Linux | Python package. CI checks Ubuntu 22.04/24.04, Debian, Fedora, and Arch Linux containers; distro installers and desktop-environment integrations are not provided. |
 | macOS | Python package, covered by the CI OS matrix. No native macOS installer is provided. |
-| npm / Node.js | Native TypeScript package `@niktifin47/api-format-fix` in `npm package` (Node.js 22.13 or later). Publishing it to npm is a manual maintainer step. |
+| npm / Node.js | Native TypeScript package `@niktifin42/api-format-fix` in `npm package` (Node.js 22.13 or later). Publishing it to npm is a maintainer-approved GitHub Actions step. |
 | iOS | No iOS runtime or native package is provided. |
-| Android / Kotlin | Native Kotlin Android library in `mobile development support/android` (minimum SDK 23). It is not published to Maven Central. |
+| Android / Kotlin | Native Kotlin Android library in `mobile development support/android` (minimum SDK 23). Maven Central release configuration is described in the [Android integration guide](docs/ANDROID_INTEGRATION.md). |
 
 ## Presets and colors
 
@@ -243,7 +285,12 @@ Built-in presets:
 
 Built-in color schemes include `navy`, `teal`, and 100 distinct generated palettes, `spectrum-001` through `spectrum-100`. In Python, `format_file` also accepts custom `Template` and `ColorScheme` objects. Use `font_family` in Python or `--font-family` in the CLI to choose among the supported font-family names. Twenty-one additional freely licensed font family names are provided: Alegreya, Atkinson Hyperlegible, Carlito, DejaVu Sans, Fira Sans, IBM Plex Sans, Inter, Lato, Liberation Sans, Merriweather, Montserrat, Noto Sans, Noto Serif, Nunito, Open Sans, PT Sans, Poppins, Roboto, Source Sans 3, Source Serif 4, and Ubuntu. Arial and Times New Roman remain available for compatibility. The library does not bundle font files; font availability depends on the target system. PDF output uses ReportLab's built-in Helvetica or Times family, so other selected font names do not embed or provide fonts for PDF output.
 
-PDF output uses built-in fonts with limited Unicode coverage. Python delegates glyph substitution to ReportLab. The npm package replaces characters outside Windows-1252 with `?`, while Android's PDFBox can raise `IllegalArgumentException` for unsupported characters.
+PDF output uses built-in fonts with limited Unicode coverage. Python's built-in ReportLab fonts replace missing CJK, Cyrillic, and emoji glyphs with black-square placeholders; these characters are not preserved. The npm package replaces characters outside Windows-1252 with `?` by default; its `pdfFonts` option can embed caller-provided TTF/OTF fonts and preserve supported Unicode characters. Android replaces characters its built-in PDF fonts cannot encode with `?` instead of failing conversion. RTL code points remain in logical order in text, HTML, and DOCX output; PDF output is limited by the selected font and does not apply complex-script shaping. See the [npm package documentation](npm%20package/README.md#presets-and-colors) for the npm option's details and limitations.
+
+Combining marks and zero-width joiners are preserved by text, HTML, and DOCX
+conversions. PDF output remains subject to font glyph coverage and does not
+perform complex-script shaping; use a font with the needed glyphs where the
+platform supports custom PDF fonts.
 
 ### Errors
 

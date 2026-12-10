@@ -1,6 +1,6 @@
 """Public API for extracting, inspecting, and restyling document text."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .color import OklchColor, OklchPalette
 from .errors import (
