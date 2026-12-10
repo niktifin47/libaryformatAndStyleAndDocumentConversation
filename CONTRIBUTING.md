@@ -55,6 +55,22 @@ The check compares source versions to the latest release heading; it does not
 validate Git tags, require a version to be published, or change the release
 workflow. npm publication remains separate from the GitHub/PyPI release.
 
+## Android Maven Central releases
+
+The Android release version is set independently in
+`mobile development support/android/build.gradle.kts`. Update it before each
+release; Maven Central versions cannot be overwritten. Confirm that the
+`io.github.niktifin47` namespace is verified and the public GPG key is available
+on a supported keyserver. Configure repository Actions secrets named
+`MAVENCENTRALUSERNAME`, `MAVENCENTRALPASSWORD`, `MAVENSIGNINGKEY` (the complete
+armored private key), and `MAVENSIGNINGPASSWORD`. Never commit these values.
+
+After review and required CI pass on `main`, manually run the **Publish Android
+to Maven Central** workflow on `main`. It tests, lints, builds, signs, uploads,
+and requests publication. Check the Central Portal deployment status and verify
+the released coordinates with an Android consumer. This workflow does not
+create a GitHub Release or publish Python/npm packages.
+
 ## Release workflow permissions
 
 The [tag-triggered release workflow](.github/workflows/release.yml) defaults to

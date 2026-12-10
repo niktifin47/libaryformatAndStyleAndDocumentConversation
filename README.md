@@ -199,8 +199,8 @@ val pdf = ApiFormatFix.formatContent(
 ```
 
 Text input/output uses `formatText`; `formatContent` handles byte input and output, including DOCX and PDF. PDF support uses PDFBox Android.
-See [Android integration](docs/ANDROID_INTEGRATION.md) for adding the library
-to an application as a local Gradle module.
+See [Android integration](docs/ANDROID_INTEGRATION.md) for local Gradle module
+integration and the Maven Central release coordinates.
 
 `ApiFormatFix.getFormatCapabilities()` returns an immutable map keyed by file
 extension. Each `FormatCapability` reports whether Android can read and write
@@ -233,7 +233,7 @@ val markdown = ApiFormatFix.formatContent(
 )
 ```
 
-All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml`, `word/styles.xml`, and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. ZIP compression ratios above 900:1, more than 10,000 entries, and central directories larger than 16 MiB are rejected. DOCX XML nesting is capped at 256 levels. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. Include the `android` directory as an Android library Gradle subproject; no Maven publication is configured. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
+All limits default to `null` (unlimited). `maxDecompressedBytes` applies separately to the DOCX `word/document.xml`, `word/styles.xml`, and `word/numbering.xml` entries; `maxTotalDecompressedBytes` caps the sum of all DOCX ZIP entries. ZIP compression ratios above 900:1, more than 10,000 entries, and central directories larger than 16 MiB are rejected. DOCX XML nesting is capped at 256 levels. PDF page and text limits are checked during extraction, but PDFBox must load the PDF first, so they do not bound parser memory or CPU. Inspect findings are returned without changing content; cleanup is opt-in and preserves emoji joiners. Limits are not a parser sandbox: callers should constrain input paths and isolate processing of hostile files. The Python, Kotlin, and TypeScript implementations are maintained as separate libraries.
 
 ### Resource limit names and units
 
@@ -272,7 +272,7 @@ DOCX, ODT, and RTF need no extra packages; PDF input and output use the optional
 | macOS | Python package, covered by the CI OS matrix. No native macOS installer is provided. |
 | npm / Node.js | Native TypeScript package `@niktifin42/api-format-fix` in `npm package` (Node.js 22.13 or later). Publishing it to npm is a maintainer-approved GitHub Actions step. |
 | iOS | No iOS runtime or native package is provided. |
-| Android / Kotlin | Native Kotlin Android library in `mobile development support/android` (minimum SDK 23). It is not published to Maven Central. |
+| Android / Kotlin | Native Kotlin Android library in `mobile development support/android` (minimum SDK 23). Maven Central release configuration is described in the [Android integration guide](docs/ANDROID_INTEGRATION.md). |
 
 ## Presets and colors
 
