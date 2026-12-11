@@ -160,3 +160,32 @@ def test_pdf_constraint_probe_records_timeout_and_memory_limit_outcomes():
         "memory_limit_rejected_allocation",
         "memory_limited_worker_terminated",
     }
+
+
+def test_pdf_limit_comparison_observes_enforcement_stages():
+    pytest.importorskip("reportlab")
+    pytest.importorskip("pypdf")
+    repository_root = Path(__file__).resolve().parents[2]
+    script = repository_root / "scripts" / "compare_pdf_limits.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--pages", "8", "--chars-per-page", "64"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    comparison = json.loads(result.stdout)
+    observations = {
+        item["comparison"]: item for item in comparison["observations"]
+    }
+
+    assert comparison["baseline"]["parser_opens"] == 1
+    assert comparison["baseline"]["page_extract_calls"] == 8
+    assert observations["input_at_limit"]["outcome"] == "accepted"
+    assert observations["input_over_limit"]["parser_opens"] == 0
+    assert observations["pages_at_limit"]["page_extract_calls"] == 8
+    assert observations["pages_over_limit"]["parser_opens"] == 1
+    assert observations["pages_over_limit"]["page_extract_calls"] == 0
+    assert observations["text_at_limit"]["outcome"] == "accepted"
+    assert observations["text_over_limit"]["outcome"] == "rejected"
+    assert observations["text_over_limit"]["page_extract_calls"] == 8

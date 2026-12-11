@@ -249,6 +249,54 @@ is not a PDF parser test and does not prove any parser is bounded. For hostile
 documents, enforce CPU time, wall-clock timeout, and process/container memory
 limits externally in the application or deployment environment.
 
+### Configured limits versus observed parser activity
+
+Run the Python comparison probe to generate one deterministic PDF and repeat
+the same sample in fresh child processes:
+
+```shell
+python scripts/compare_pdf_limits.py
+```
+
+The probe accepts the exact configured boundary and then sets each limit one
+below the sample's measured value. It counts `PdfReader` construction and PDF
+page-text extraction calls separately; reported RSS includes sample generation
+and Python/runtime startup. A Windows reference run with 8 pages and 64
+characters per page produced these results:
+
+| Limit | Exact boundary | One below boundary | Observed parser stage |
+| --- | --- | --- | --- |
+| `max_input_bytes` | Accepted 5,018-byte PDF with one parser open and 8 page extractions | `ResourceLimitError`; 0 parser opens and 0 page extractions | Checked before PDF parser construction |
+| `max_pdf_pages` | Accepted limit 8 with 8 page extractions | `ResourceLimitError`; 1 parser open and 0 page extractions | PDF opens and page count is read, then extraction is skipped |
+| `max_text_chars` | Accepted raw extracted-text boundary 520 with 8 page extractions | `ResourceLimitError`; 1 parser open and all 8 page extractions completed | Entire current page is extracted before the cumulative check; rejected output is not rendered |
+
+The raw extracted-text value was 520 code points; rendered Markdown was 527
+characters after paragraph separators and the final newline. This is why the
+comparison records the parser input to the text limit rather than output byte
+or character length.
+
+Cross-platform enforcement follows the same three stages:
+
+| Limit | Python | Node.js | Android |
+| --- | --- | --- | --- |
+| Input bytes | In-memory size is checked first; files read at most `limit + 1` bytes | In-memory size is checked first; files read at most `limit + 1` bytes | Caller already owns the byte array, then its length is checked before PDFBox |
+| PDF pages | pypdf opens and reports pages before extraction | pdf.js loads the document and reports `numPages` before `getTextContent` | PDFBox loads the `PDDocument`, then checks `numberOfPages` before `PDFTextStripper` |
+| Extracted text | Checks each whole `extract_text()` result | Builds each whole page's text after `getTextContent`, then checks code points | Uses `LimitedWriter` during `PDFTextStripper.writeText` and aborts once code points exceed the limit |
+
+Existing Python, Node, and Android PDF tests cover exact acceptance plus
+one-below rejection for page and extracted-text limits, including Unicode code
+points on Android/Node. Input-byte checks are separately covered by all three
+test suites. The configured values are content limits only: a 5,018-byte
+input can be rejected before parser startup, but a permitted PDF can still lead
+to tens or hundreds of MiB of process memory. For example, the recorded
+1,000-page samples had inputs around 0.5–2.4 MB while peak process metrics were
+roughly 83–220 MiB, with different generators and metric definitions.
+
+Decision: retain the existing semantics and public option names. Do not infer a
+memory or CPU bound from `max_input_bytes`, `max_pdf_pages`, or `max_text_chars`;
+use process/container controls from the timeout and memory-limit probe for
+hostile-input isolation.
+
 For genuinely hostile PDFs, execute the conversion in a disposable, offline container
 whose image already has a pinned package version and its PDF extra installed. The
 following Linux-shell example mounts only the input read-only and gives output a
