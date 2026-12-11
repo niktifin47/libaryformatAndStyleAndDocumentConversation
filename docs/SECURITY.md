@@ -308,7 +308,8 @@ address/commit limit (Windows Job Object process memory on Windows,
 `RLIMIT_AS` where available) and attempts a 384 MiB byte-array allocation. The
 probe records a rejected Python allocation, a process terminated by the OS, or
 an explicit setup failure when the platform does not expose `RLIMIT_AS`.
-macOS is expected to report `memory_limit_setup_failed`; that is a documented
+macOS can report `memory_limit_setup_failed` when lowering `RLIMIT_AS` below
+the runner's existing process mappings is rejected; that is a documented
 platform limitation, not a parser result. The probe does not use or expose
 document contents.
 
