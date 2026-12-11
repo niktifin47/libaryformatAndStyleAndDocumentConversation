@@ -305,9 +305,12 @@ The probe starts fresh child processes. Its timeout worker sleeps for two
 seconds under a 50 ms parent deadline; the parent terminates the worker and
 records that forced timeout. Its memory worker receives a 192 MiB process
 address/commit limit (Windows Job Object process memory on Windows,
-`RLIMIT_AS` elsewhere) and attempts a 384 MiB byte-array allocation. The probe
-records either a rejected Python allocation or a process terminated by the OS.
-It does not use or expose document contents.
+`RLIMIT_AS` where available) and attempts a 384 MiB byte-array allocation. The
+probe records a rejected Python allocation, a process terminated by the OS, or
+an explicit setup failure when the platform does not expose `RLIMIT_AS`.
+macOS is expected to report `memory_limit_setup_failed`; that is a documented
+platform limitation, not a parser result. The probe does not use or expose
+document contents.
 
 The Windows reference run on Python 3.14.7 reported:
 

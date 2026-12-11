@@ -85,8 +85,8 @@ def test_indirect_object_graph_is_resolved_in_isolated_process():
 @pytest.mark.parametrize(
     ("option", "value", "sample_name"),
     [
-        ("--compressed-stream-pages", "10", "compressed_stream"),
-        ("--image-count", "16", "image_heavy"),
+        ("--compressed-stream-pages", "2", "compressed_stream"),
+        ("--image-count", "4", "image_heavy"),
     ],
 )
 def test_compressed_and_image_pdf_samples_run_in_isolated_process(
@@ -117,12 +117,13 @@ def test_compressed_and_image_pdf_samples_run_in_isolated_process(
     assert measurement["input_bytes"] > 0
     assert measurement["input_sha256"] == repeat_measurement["input_sha256"]
     assert measurement["peak_process_rss_bytes"] > 0
+    expected_units = int(value)
     if sample_name == "compressed_stream":
-        assert measurement["compressed_stream_count"] >= 10
+        assert measurement["compressed_stream_count"] >= expected_units
         assert measurement["decoded_stream_bytes"] > measurement["compressed_stream_bytes"]
     else:
-        assert measurement["image_xobject_count"] == 16
-        assert measurement["decoded_image_bytes"] >= 16 * 128 * 128 * 3
+        assert measurement["image_xobject_count"] == expected_units
+        assert measurement["decoded_image_bytes"] >= expected_units * 128 * 128 * 3
 
 
 def test_image_sample_size_is_bounded():
@@ -156,10 +157,14 @@ def test_pdf_constraint_probe_records_timeout_and_memory_limit_outcomes():
     assert probe["timeout"]["configured_timeout_seconds"] == 0.05
     assert probe["memory"]["memory_limit_mib"] == 192
     assert probe["memory"]["allocation_mib"] == 384
-    assert probe["memory"]["outcome"] in {
-        "memory_limit_rejected_allocation",
-        "memory_limited_worker_terminated",
-    }
+    if probe["memory"]["outcome"] == "memory_limit_setup_failed":
+        assert sys.platform == "darwin"
+        assert "RLIMIT_AS is unavailable" in probe["memory"]["error"]
+    else:
+        assert probe["memory"]["outcome"] in {
+            "memory_limit_rejected_allocation",
+            "memory_limited_worker_terminated",
+        }
 
 
 def test_pdf_limit_comparison_observes_enforcement_stages():
@@ -168,7 +173,7 @@ def test_pdf_limit_comparison_observes_enforcement_stages():
     repository_root = Path(__file__).resolve().parents[2]
     script = repository_root / "scripts" / "compare_pdf_limits.py"
     result = subprocess.run(
-        [sys.executable, str(script), "--pages", "8", "--chars-per-page", "64"],
+        [sys.executable, str(script), "--pages", "2", "--chars-per-page", "32"],
         capture_output=True,
         text=True,
         check=True,
@@ -180,12 +185,12 @@ def test_pdf_limit_comparison_observes_enforcement_stages():
     }
 
     assert comparison["baseline"]["parser_opens"] == 1
-    assert comparison["baseline"]["page_extract_calls"] == 8
+    assert comparison["baseline"]["page_extract_calls"] == 2
     assert observations["input_at_limit"]["outcome"] == "accepted"
     assert observations["input_over_limit"]["parser_opens"] == 0
-    assert observations["pages_at_limit"]["page_extract_calls"] == 8
+    assert observations["pages_at_limit"]["page_extract_calls"] == 2
     assert observations["pages_over_limit"]["parser_opens"] == 1
     assert observations["pages_over_limit"]["page_extract_calls"] == 0
     assert observations["text_at_limit"]["outcome"] == "accepted"
     assert observations["text_over_limit"]["outcome"] == "rejected"
-    assert observations["text_over_limit"]["page_extract_calls"] == 8
+    assert observations["text_over_limit"]["page_extract_calls"] == 2

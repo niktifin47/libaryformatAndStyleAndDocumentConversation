@@ -99,13 +99,16 @@ def apply_memory_limit(limit_bytes: int) -> None:
 
     import resource
 
-    _, hard_limit = resource.getrlimit(resource.RLIMIT_AS)
+    address_space_limit = getattr(resource, "RLIMIT_AS", None)
+    if address_space_limit is None:
+        raise NotImplementedError("resource.RLIMIT_AS is unavailable on this platform")
+    _, hard_limit = resource.getrlimit(address_space_limit)
     effective_limit = (
         limit_bytes
         if hard_limit == resource.RLIM_INFINITY
         else min(limit_bytes, hard_limit)
     )
-    resource.setrlimit(resource.RLIMIT_AS, (effective_limit, effective_limit))
+    resource.setrlimit(address_space_limit, (effective_limit, effective_limit))
 
 
 def run_timeout_worker(delay_seconds: float) -> int:
@@ -117,13 +120,14 @@ def run_timeout_worker(delay_seconds: float) -> int:
 def run_memory_worker(limit_mib: int, allocation_mib: int) -> int:
     try:
         apply_memory_limit(limit_mib * MIB)
-    except (AttributeError, ImportError, OSError, ValueError) as error:
+    except (ImportError, NotImplementedError, OSError, ValueError) as error:
         print(
             json.dumps(
                 {
                     "outcome": "memory_limit_setup_failed",
                     "platform": sys.platform,
                     "memory_limit_mib": limit_mib,
+                    "allocation_mib": allocation_mib,
                     "error": f"{type(error).__name__}: {error}",
                 }
             ),
