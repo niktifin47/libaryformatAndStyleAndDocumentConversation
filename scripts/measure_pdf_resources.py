@@ -12,9 +12,9 @@ import struct
 import sys
 import time
 import tracemalloc
+import zlib
 from io import BytesIO
 from pathlib import Path
-import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Linux_MacOs_Windows support" / "src"))
