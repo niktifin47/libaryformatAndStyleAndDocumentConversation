@@ -185,22 +185,25 @@ disposable environment with the versions above and create a constraints file
 outside the source copies:
 
 ```text
+build==1.6.1
 setuptools==84.2.1
 wheel==0.48.0
 packaging==26.4
 ```
 
-For each setting, build in two fresh copies of the same revision, with different
-source modification times and at least two seconds between builds. From each
-copy's Python package directory, run:
+The pinned inputs are committed in `release-build-constraints.txt`. The
+reproducibility verifier creates two fresh source copies, assigns different
+source modification times, waits between builds, sets
+`SOURCE_DATE_EPOCH=1700000000`, and compares the wheel SHA-256 values:
 
-```powershell
-python -m build --dependency-constraints-txt "C:\path\to\constraints.txt"
-Get-ChildItem -Path .\dist -File | Get-FileHash -Algorithm SHA256
+```shell
+cd "Linux_MacOs_Windows support"
+python scripts/verify_reproducible_wheels.py
 ```
 
-Leave `SOURCE_DATE_EPOCH` unset for the first pair and set
-`$env:SOURCE_DATE_EPOCH = "1700000000"` for the second. Compare like-named files.
+The S06 rerun used Python 3.14.7 and `build==1.6.1` with those pinned constraints.
+The two wheels matched byte-for-byte. The source archives were intentionally
+not compared by this check and remain subject to S07 investigation.
 
 This does not establish reproducibility on the hosted Ubuntu/Python 3.12
 release runner or across toolchain versions. The release build remains
@@ -462,7 +465,122 @@ OS/version matrix and uploads coverage and test diagnostics on failure.
   the build still fails. Future Android unit tests inherit full
   exception/cause/stack-trace logging.
 
-Tagged releases attach Python distributions, a Windows CLI ZIP, and generated Winget manifests. Winget publication requires submitting the generated manifests to Microsoft's `winget-pkgs` repository.
+Tagged releases attach Python distributions, a Windows CLI ZIP, SBOMs, checksums,
+and generated Winget manifests. Winget publication requires submitting the
+generated manifests to Microsoft's `winget-pkgs` repository.
+
+## GitHub and PyPI release checklist
+
+Get repository-owner approval for the exact tag and commit before releasing.
+Verify the reviewed tag with `python scripts/check_release_versions.py`, then
+confirm that the CI, CodeQL, package, and platform checks for that commit pass.
+The version check proves only that the changelog and source metadata agree; it
+does not prove that a tag is published or that a package version is available.
+
+For the `v0.3.0` release, the S01 audit compared the published asset inventory
+with the tag-triggered [release workflow](.github/workflows/release.yml). The
+expected GitHub Release families were present:
+
+| Output | S01 inventory decision |
+| --- | --- |
+| Python wheel and source archive | Both are built by `python-distributions` and sent to PyPI. |
+| Windows CLI ZIP | Built separately on Windows for the GitHub Release. |
+| CycloneDX SBOMs | One `.cdx.json` accompanies the wheel, source archive, and Windows ZIP; PyPI receives none of them. |
+| WinGet manifests | The three `niktifin47.APIFormatFix*.yaml` files are attached, but publication to `winget-pkgs` remains a manual, maintainer-controlled action. |
+| Checksums | `SHA256SUMS.txt` covers files collected under `release-assets` before the GitHub Release upload. |
+| GitHub build provenance | `actions/attest` covers the Python wheel and Windows ZIP before publication, not the source archive, SBOMs, manifests, or checksum file. |
+| PyPI distribution attestations | The PyPI publisher produces a `.publish.attestation` file for each Python distribution; the release workflow's wildcard upload also attached these files to the v0.3.0 GitHub Release. |
+
+Repeat that inventory check for each release rather than assuming a newer
+workflow or a prior release proves the current result. This S01 check is an
+inventory and routing decision only. Installation, checksum verification,
+attestation verification, SBOM contents, reproducibility, npm package contents
+and provenance, WinGet validation, and Android distribution demand remain
+separate Objective S checks. Existing release-contract coverage includes
+`test_release_sboms.py`, `test_release_attests_each_download_before_publishing`,
+and `test_release_attestation_permission_is_scoped_to_publish`; rerun the full
+Python validation commands before merging a release-related change.
+
+## Independent Python distribution installation checks
+
+Build the release artifacts, then test the wheel and source archive in separate
+clean virtual environments:
+
+```shell
+cd "Linux_MacOs_Windows support"
+python -m build
+python scripts/verify_release_installations.py --dist-dir dist --expected-version 0.3.0
+```
+
+The verifier removes inherited `PYTHONHOME` and `PYTHONPATH` from child
+environments. It installs each artifact independently, rejects an import from
+outside that artifact's environment, verifies the public Markdown-to-HTML
+conversion, and runs the installed `api-format-fix --version` entry point. The
+source-archive check uses `pip`'s isolated PEP 517 build, so it requires access
+to the configured package index for build requirements. This check does not
+validate optional format extras; install the corresponding extras and run their
+release-specific checks when changing optional dependency behavior.
+
+## Release checksum verification
+
+Download the complete asset set for a published tag into an empty directory,
+then verify the flattened GitHub filenames against the release manifest:
+
+```shell
+gh release download v0.3.0 --repo niktifin47/libaryformatAndStyleAndDocumentConversation
+python "Linux_MacOs_Windows support/scripts/verify_release_checksums.py" .
+```
+
+The release manifest records paths from the workflow's `release-assets`
+directory, while the GitHub Release download is flat. The verifier safely maps
+those entries by basename, rejects traversal and duplicate names, and requires
+the downloaded files to match the manifest exactly, except for
+`SHA256SUMS.txt` itself. It does not attest that the manifest was produced by a
+trusted source; verify build provenance separately for the supported wheel and
+Windows ZIP artifacts.
+
+## Release attestation verification
+
+Download the wheel and Windows ZIP for a published tag, then verify each subject
+against the exact repository, release workflow, tag ref, and hosted-runner
+policy:
+
+```shell
+gh release download v0.3.0 \
+  --repo niktifin47/libaryformatAndStyleAndDocumentConversation \
+  --pattern "lfsdc-0.3.0-py3-none-any.whl" \
+  --pattern "api-format-fix-windows-x64.zip"
+python "Linux_MacOs_Windows support/scripts/verify_release_attestations.py" . \
+  --version 0.3.0 --tag v0.3.0
+```
+
+The S04 check verified both `v0.3.0` subjects successfully. It treats PyPI's
+`.publish.attestation` files as separate evidence and does not substitute them
+for GitHub build-provenance verification. The GitHub attestation check does not
+cover the source archive, SBOMs, checksum manifest, or WinGet manifests, and it
+does not prove byte-identical reproducibility.
+
+## Release SBOM verification
+
+Download the wheel, source archive, Windows ZIP, and their three `.cdx.json`
+files, then verify SBOM identity, hashes, and inventory boundaries:
+
+```shell
+gh release download v0.3.0 \
+  --repo niktifin47/libaryformatAndStyleAndDocumentConversation \
+  --pattern "lfsdc-0.3.0*" \
+  --pattern "api-format-fix-windows-x64.zip*"
+python "Linux_MacOs_Windows support/scripts/verify_release_sboms.py" . \
+  --version 0.3.0
+```
+
+The S05 check verified all three `v0.3.0` SBOMs. Python package SBOMs identify
+the `LFSDC` distribution and its exact artifact hash without claiming optional
+install-time dependencies as bundled components. The Windows SBOM identifies
+CPython, LFSDC, and Python distributions matched to files or modules in the
+executable, and must remain marked as an incomplete aggregate because native
+libraries are not exhaustively inventoried. Treat an SBOM as a reviewed
+inventory aid, not as a complete vulnerability or native-library analysis.
 
 ## npm release checklist
 
