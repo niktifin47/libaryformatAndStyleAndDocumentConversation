@@ -55,6 +55,39 @@ The check compares source versions to the latest release heading; it does not
 validate Git tags, require a version to be published, or change the release
 workflow. npm publication remains separate from the GitHub/PyPI release.
 
+For the first coordinated Python/Android release, the owner chose the same
+version for both. The exact version, tag, and commit require separate approval.
+This decision does not change the current versions or publishing workflows.
+
+### Coordinated release preflight
+
+The planned manual coordinated release accepts only stable `X.Y.Z` versions,
+with the same version for Python and Android and a `vX.Y.Z` tag. After the owner
+approves the exact version, tag, and full commit SHA, use a clean checkout and a
+local tag pointing to that commit. Update the existing Python/npm version mirrors
+and the Android Maven coordinate together in that release commit. Do not push
+the tag merely to run this check: the existing `v*` workflow publishes to PyPI.
+
+Before asserting that a version is unused, review PyPI's publication and deleted
+file history and the Central Portal's staged, failed, and published deployments.
+A public 404 cannot establish that a version or filename was never used. If
+either history is unknown, stop rather than passing the confirmation flags.
+After both reviews, replace the placeholders and run from the repository root:
+
+```shell
+python scripts/check_coordinated_release.py --approved-commit COMMIT_SHA --tag vX.Y.Z --python-version X.Y.Z --maven-version X.Y.Z --confirm-pypi-unused --confirm-maven-unused
+```
+
+The preflight checks committed source metadata, the local tag and checkout, the
+public PyPI index and version API, and Maven metadata, the version directory,
+and expected artifact paths. It requires one unambiguous literal Maven
+coordinates declaration. Registry errors fail the check. It cannot verify the
+approver's identity, private or deleted registry history, built artifact metadata,
+remote tag state, or later changes. Repeat the checks immediately before release
+and verify built artifacts separately. This command is not wired into either
+publishing workflow and is not release approval; the existing workflows retain
+their current behavior.
+
 ## Android Maven Central releases
 
 The Android release version is set independently in
@@ -70,6 +103,42 @@ to Maven Central** workflow on `main`. It tests, lints, builds, signs, uploads,
 and requests publication. Check the Central Portal deployment status and verify
 the released coordinates with an Android consumer. This workflow does not
 create a GitHub Release or publish Python/npm packages.
+
+The publishing step rejects missing credential values before Gradle can upload;
+it does not validate token authorization, expiration, or the signing key.
+Confirm those separately before dispatch and stop if their status is unknown.
+Secrets are scoped to that step, but build and publish still share a job. The
+workflow has no protected GitHub environment, so its manual trigger and branch
+check are not a required-reviewer approval gate. Environment protections and
+separate job isolation require an explicitly approved follow-up.
+
+For PyPI, verify the existing trusted publisher in PyPI's project settings
+matches the GitHub owner and current canonical repository name, the workflow
+filename `release.yml`, and the `pypi` environment. A GitHub workflow file or
+an earlier successful release does not prove that the current PyPI-side trust
+configuration is correct. Do not change registry or environment settings
+without separate owner approval.
+
+### Credential rotation and signature verification
+
+Rotate Central tokens and signing keys through approved owner-controlled
+channels. Update the appropriate GitHub secrets without putting values in
+command arguments, logs, commits, pull requests, or chat. Distribute the new
+public key to a [Central-supported keyserver](https://central.sonatype.org/publish/requirements/gpg/)
+and independently confirm its full fingerprint before retiring the old key or
+token. Check expiration and revocation as well as namespace authorization.
+
+In an isolated keyring, compare the imported public key's full fingerprint to
+the independently trusted fingerprint, then verify every release artifact and
+its detached signature:
+
+```shell
+gpg --fingerprint FULL_FINGERPRINT
+gpg --verify ARTIFACT.asc ARTIFACT
+```
+
+A good signature alone does not establish the key owner's identity. Never
+upload a release merely to test credentials or perform a rotation.
 
 ## Release workflow permissions
 

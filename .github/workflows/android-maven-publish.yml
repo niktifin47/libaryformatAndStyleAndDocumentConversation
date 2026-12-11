@@ -30,9 +30,12 @@ jobs:
         run: python3 -c "from zipfile import ZipFile; z = ZipFile('android/build/libs/android-javadoc.jar'); assert any(n.endswith('index.html') for n in z.namelist()), 'Dokka HTML is missing'"
       - name: Sign and publish to Maven Central
         working-directory: mobile development support
+        shell: bash
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVENCENTRALUSERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVENCENTRALPASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVENSIGNINGKEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVENSIGNINGPASSWORD }}
-        run: bash ./gradlew :android:publishAndReleaseToMavenCentral --no-daemon --console=plain
+        run: |
+          python3 ../scripts/check_maven_credentials.py
+          bash ./gradlew :android:publishAndReleaseToMavenCentral --no-daemon --console=plain
