@@ -19,7 +19,7 @@ def main() -> int:
         if not value or (name != SIGNING_PASSWORD and not value.strip()):
             missing.append(name)
     if missing:
-        print(f"Missing Maven publishing credentials: {', '.join(missing)}", file=sys.stderr)
+        print("Missing required Maven publishing credentials.", file=sys.stderr)
         return 1
     print("Maven credential values are present; validity and authorization were not checked.")
     return 0
