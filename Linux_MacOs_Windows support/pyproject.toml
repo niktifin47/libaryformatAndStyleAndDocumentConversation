@@ -63,7 +63,6 @@ version = { attr = "api_format_fix.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
 addopts = "-ra --tb=long --durations=10 --strict-config --strict-markers --junitxml=reports/pytest.xml"
 verbosity_assertions = 2
 junit_logging = "all"
