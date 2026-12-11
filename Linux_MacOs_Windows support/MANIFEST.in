@@ -10,3 +10,4 @@ include scripts/verify_release_sboms.py
 exclude tests/test_merged_pr_record.py
 exclude tests/test_color.py
 exclude tests/test_coverage_gate.py
+exclude tests/test_pdf_benchmark.py
