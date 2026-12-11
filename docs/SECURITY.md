@@ -33,8 +33,10 @@ Android HTML input remains unsupported.
 ## PDF isolation example
 
 The benchmark script can generate a reproducible synthetic stress sample or measure a
-local PDF. It reports elapsed extraction time and Python's traced heap peak; it is
-not a malicious-document corpus and does not include native allocations:
+local PDF. It reports elapsed extraction time, Python's traced heap peak, and peak
+process resident memory (Windows peak working set or Unix maximum RSS). The process
+measurement includes Python startup and, for generated samples, PDF generation; it
+does not isolate parser-only memory:
 
 ```shell
 python scripts/measure_pdf_resources.py
@@ -42,13 +44,172 @@ python scripts/measure_pdf_resources.py ./local-sample.pdf
 python scripts/measure_pdf_resources.py --pages 1000 --chars-per-page 2048
 ```
 
-On one Windows reference run (Python 3.14.7, pypdf 7.0.1), the default synthetic
-sample was 238,851 bytes and yielded 204,999 characters in 2.080 seconds with
-11,721,312 bytes of traced Python heap. A 1,000-page sample was 2,385,037 bytes
-and yielded 2,049,999 characters in 7.786 seconds with 28,375,084 bytes of
-traced heap. These are measurements of repeatable synthetic text samples, not
-worst-case guarantees; they exclude native allocations and do not model hostile
-images or complex object graphs.
+### Measurement scope
+
+Treat these results as observations about named samples and pinned runtimes, not as
+PDF parser worst-case guarantees. For repeatable comparisons, use deterministic,
+legally shareable fixtures and record each sample's hash, byte size, page count,
+runtime, parser version, and configured limits without recording document contents.
+Never use private user documents as benchmark fixtures.
+
+Measure one sample per disposable, offline worker with read-only input, bounded
+memory and CPU, and a host-side timeout. Record elapsed time, peak process memory,
+and extracted text size separately; Python's `tracemalloc` value is Python heap
+only, not process memory. Include ordinary text, high-page-count, complex-object,
+compressed-stream or image-heavy, and malformed/truncated samples where safe
+fixtures are available. Record timeout, memory-limit, and parse failures as
+outcomes rather than treating them as successful bounded parses.
+
+Keep parser measurements separate from the library's `max_input_bytes`,
+`max_pdf_pages`, and `max_text_chars` checks: page and text limits are applied only
+after the PDF library opens the document. Report the largest measured sample and
+its environment explicitly; do not generalize it into a guaranteed upper bound.
+The existing synthetic runs establish a reproducible baseline, not hostile-input
+bounds. Retain the current PDF behavior and limits until isolated measurements
+show a repeatable problem; do not infer a new parser limit from synthetic samples
+alone.
+
+### Selected PDF samples
+
+The repository currently has no checked-in PDF binaries. Use PDFs generated from
+repository-controlled code and synthetic content for this investigation; do not
+add private user documents or externally sourced PDFs with unclear redistribution
+rights.
+
+- Use `scripts/measure_pdf_resources.py` with its fixed seed for the text baseline
+  and larger page-count sample.
+- Generate a deterministic object-graph sample in the isolated tests for I07.
+- Generate compressed-stream and image-heavy samples from synthetic text and
+  programmatically created image data with the I08 benchmark options below.
+- Derive malformed and truncated controls from generated valid samples rather
+  than sourcing third-party documents.
+
+PDF binaries are generated at test or benchmark runtime and are not checked in.
+The generators use fixed seeds and invariant PDF metadata. Regenerate and verify
+hashes when a generator or its PDF library version changes.
+
+Generated on Windows with Python 3.14.7 and ReportLab 5.1.0; extracted with
+pypdf 7.0.1:
+
+| Sample | Generator parameters | Pages | Bytes | Extracted characters | SHA-256 |
+| --- | --- | ---: | ---: | ---: | --- |
+| Text baseline | 100 pages, 2,048 characters/page, seed 510 | 100 | 238,851 | 204,999 | `a176ce8fae44db394e4d7a37effd5fd293d0a7851640958c17012b73d0ac73ba` |
+| Page-count scale-up | 1,000 pages, 2,048 characters/page, seed 510 | 1,000 | 2,385,037 | 2,049,999 | `25be32ff8d99ad2cbc73ea6f73ae2184e57dc861895b8458d518dc7b6055fc5f` |
+
+On a Windows reference run (Python 3.14.7, ReportLab 5.1.0, pypdf 7.0.1), the
+100-page sample yielded 204,999 characters in 1.161 seconds, with 11,721,026
+bytes peak traced Python heap and 57,106,432 bytes peak process working set. The
+1,000-page sample yielded 2,049,999 characters in 6.848 seconds, with 28,172,984
+bytes peak traced Python heap and 86,753,280 bytes peak process working set.
+These are measurements of repeatable synthetic text samples, not worst-case
+guarantees; they do not model hostile images or complex object graphs.
+
+### Isolated page-count and object-graph checks
+
+The Python benchmark tests generate a 1,000-page PDF in a child process with a
+30-second timeout and verify that `max_pdf_pages=999` rejects it. A separate
+child process generates a one-page PDF with 10,000 linked indirect dictionary
+objects, resolves the full chain and checks its checksum, then passes that PDF
+through the public conversion API. Run:
+
+```shell
+python -m pytest tests/test_pdf_benchmark.py
+python scripts/measure_pdf_resources.py --object-graph-nodes 10000
+```
+
+The object-graph sample is deterministic with pypdf 7.0.1: 707,160 bytes,
+SHA-256 `f436358eee2dbbdfaf30f9a35009c6b0b2744f6bf17cec48b626d9f0ff99d1af`.
+On Windows with Python 3.14.7 and pypdf 7.0.1, resolving the 10,000 nodes took
+0.560079 seconds; conversion of the one-page document took 0.129234 seconds.
+Peak process working set was 79,376,384 bytes and peak traced Python heap was
+13,794,988 bytes. The checksum was 49,995,000 and conversion extracted no text,
+as expected for its blank page.
+
+The chain is a synthetic custom Catalog entry; the library conversion does not
+traverse this private entry. The separate resolver exercises indirect-object
+materialization, while conversion measures normal PDF open/page handling for
+the same file. Child-process timeouts bound test duration, but these tests do
+not impose a hard memory cap. Do not treat this sample as a parser worst-case
+guarantee.
+
+### Isolated compressed-stream and image checks
+
+The Python benchmark runs each generated sample in its own child process with a
+30-second test timeout:
+
+```shell
+python -m pytest tests/test_pdf_benchmark.py
+python scripts/measure_pdf_resources.py --compressed-stream-pages 10
+python scripts/measure_pdf_resources.py --image-count 16
+```
+
+The compressed-stream sample uses 10 pages with 100 repeated-text lines per
+page; pypdf found 10 Flate-compressed page streams (9,010 compressed bytes,
+208,340 decoded bytes). The image sample contains 16 distinct generated 128-by-128
+RGB PNG images across four pages (786,432 decoded image bytes). On Windows with
+Python 3.14.7, ReportLab 5.1.0, and pypdf 7.0.1:
+
+| Sample | Pages | Bytes | Extracted characters | Compressed streams / bytes | Decoded image bytes | Extraction seconds | Peak process working set bytes | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Compressed streams | 10 | 13,358 | 176,009 | 10 / 9,010 | 0 | 0.536579 | 57,290,752 | `aea74fc7548cc7d46254a728e094fbcd7c042708c6fe60bc911d2c7e9b42c2b2` |
+| Synthetic images | 4 | 990,995 | 0 | 4 / 923 | 786,432 | 0.013100 | 61,702,144 | `8ff56f249540e606a2638a83203440dbd7f96cd39677ba6cd1ccf1b1278d6dfe` |
+
+Image count is limited to 32 and image dimensions are fixed at 128×128 for
+bounded test inputs. The tests verify decompression and image-XObject counts,
+then exercise normal library conversion. They do not model expensive image
+rendering, malformed decoder behavior, or worst-case compression ratios, and
+they impose a timeout but no hard memory cap.
+
+### Node.js PDF measurements
+
+From `npm package`, run:
+
+```shell
+node --experimental-strip-types scripts/measure-pdf-resources.ts
+```
+
+The script starts one fresh Node worker per sample and prints JSON with input size
+and hash, extracted character count, extraction wall time, and
+`process.resourceUsage().maxRSS` converted from KiB to bytes. Peak RSS includes
+worker startup, PDF generation, and parsing; elapsed time covers extraction only.
+The worker has a 120-second timeout, but this synthetic benchmark does not impose
+an OS memory or CPU cap.
+
+On Windows with Node.js 26.13.1, pdfkit 0.21.0, and pdfjs-dist 6.5.438:
+
+| Sample | Pages | Bytes | Extracted characters | Extraction seconds | Peak process RSS bytes | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Text baseline | 100 | 66,994 | 204,999 | 0.304 | 142,979,072 | `a465ae51468b012328feff7f536162f038627b2ab51cc53713903c6c5c1c058a` |
+| Page-count scale-up | 1,000 | 666,822 | 2,049,999 | 0.979 | 230,117,376 | `830248011a7da85532889160b05f1880991fe817424daf705d548e08b87cde1b` |
+
+The 100-page sample's hash matched on a second run; measured RSS varied
+slightly, as expected for process working-set measurements. These synthetic
+samples do not establish worst-case behavior or parser-only memory bounds.
+
+### Android PDF measurements
+
+The Android instrumentation benchmark generates PDF input with PDFBox from
+synthetic ASCII text, then samples the test process's PSS every 5 ms while
+`ApiFormatFix` extracts the text. Run
+`:android:connectedDebugAndroidTest` with a connected emulator or device. The
+reported peak is the highest sampled PSS, not a continuous OS high-water mark;
+it includes all memory in the instrumentation process, not just PDFBox. Input
+generation occurs before timing and sampling, though retained allocations still
+contribute to sampled PSS.
+
+One emulator run on the `Medium_Phone_API_37.0` AVD reported model
+`sdk_gphone64_x86_64`, Android API 37 (release 17), x86_64 ABI, 192 MiB app
+memory class, and 201,326,592-byte runtime heap maximum. The emulator exposed
+4,005,308 KiB total RAM. Measurements:
+
+| Sample | Pages | Bytes | Extracted characters | Extraction seconds | Peak sampled process PSS bytes | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Text baseline | 100 | 53,821 | 206,600 | 2.4326486 | 78,709,760 | `f7b8d5aa43fea3e6e6d45ae84d00cdda722725c6603f769b998a1236a367988d` |
+| Page-count scale-up | 1,000 | 541,434 | 2,066,000 | 15.7428909 | 148,486,144 | `b0d9165fdcbe68bf68b6a39a0230751773323362aaf5de35f924f5be552bb792` |
+
+This is emulator evidence only, not a representative physical-device survey.
+Performance and PSS on physical Android devices remain unmeasured; do not infer
+device-wide limits from this single run.
 
 For genuinely hostile PDFs, execute the conversion in a disposable, offline container
 whose image already has a pinned package version and its PDF extra installed. The
