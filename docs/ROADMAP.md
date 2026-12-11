@@ -36,7 +36,7 @@ For the approved follow-up planning objectives and milestones, see
 
 ## Stage 9 - Packaging and distribution
 - [x] Documented release validation, Python publication, checksums, and Windows release packaging.
-- [x] Documented [Android source inclusion](ANDROID_INTEGRATION.md) as the supported integration path instead of Maven publication.
+- [x] Documented [Android source inclusion](ANDROID_INTEGRATION.md) as a supported integration path; Maven publishing is configured but requires deployment and availability verification.
 - [ ] Continue evaluating reproducibility and registry distribution; a generated WinGet manifest is not a published package.
 
 ## Stage 10 - Ecosystem and integrations
