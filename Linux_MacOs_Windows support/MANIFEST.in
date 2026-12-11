@@ -1,6 +1,11 @@
-include LICENSE README.md
+include LICENSE README.md release-build-constraints.txt
 include scripts/create_release_sboms.py
 include scripts/create_winget_manifests.py
+include scripts/verify_release_attestations.py
+include scripts/verify_release_checksums.py
+include scripts/verify_release_installations.py
+include scripts/verify_reproducible_wheels.py
+include scripts/verify_release_sboms.py
 # These tests depend on repository-level scripts or shared fixtures.
 exclude tests/test_merged_pr_record.py
 exclude tests/test_color.py

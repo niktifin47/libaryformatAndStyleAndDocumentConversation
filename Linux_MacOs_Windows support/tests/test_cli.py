@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -8,9 +10,12 @@ from api_format_fix import cli
 
 
 def _run_cli(*args: str, data: bytes = b"") -> subprocess.CompletedProcess:
+    env = os.environ.copy()
+    source = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (source, env.get("PYTHONPATH"))))
     return subprocess.run(
         [sys.executable, "-m", "api_format_fix.cli", *args],
-        input=data, capture_output=True, check=False, timeout=20,
+        input=data, capture_output=True, check=False, timeout=20, env=env,
     )
 
 

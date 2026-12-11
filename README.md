@@ -427,10 +427,17 @@ identify the distribution without counting optional install-time dependencies
 as bundled. The Windows SBOM identifies CPython and installed Python packages
 matched to files or modules in the executable; it is marked incomplete and
 is not a full inventory of native libraries. SBOMs are not uploaded to PyPI.
+Use `Linux_MacOs_Windows support/scripts/verify_release_sboms.py` with the
+downloaded artifacts and SBOMs to check schema, artifact hashes, identities, and
+the documented inventory boundaries.
 
 The release workflow also records signed SLSA build provenance for the
-Python wheels and Windows CLI ZIP in GitHub. Verify a downloaded wheel or ZIP
-with an authenticated GitHub CLI. Substitute the file path and its release tag:
+Python wheels and Windows CLI ZIP in GitHub. The PyPI publisher separately
+produces a `.publish.attestation` file for each Python distribution; the
+workflow attaches those files to the GitHub Release, but they are not a
+replacement for verifying the wheel's GitHub build attestation. Verify a
+downloaded wheel or ZIP with an authenticated GitHub CLI. Substitute the file
+path and its release tag:
 
 ```bash
 gh attestation verify "PATH_TO_DOWNLOADED_FILE" \
@@ -438,6 +445,10 @@ gh attestation verify "PATH_TO_DOWNLOADED_FILE" \
   --signer-workflow niktifin47/libaryformatAndStyleAndDocumentConversation/.github/workflows/release.yml \
   --source-ref refs/tags/vX.Y.Z --deny-self-hosted-runners
 ```
+
+For the released wheel and Windows ZIP together, use
+`Linux_MacOs_Windows support/scripts/verify_release_attestations.py`; it
+enforces the same repository, workflow, tag, and runner policy for both files.
 
 This checks the exact file bytes against a signed attestation from the release
 workflow for that tag. It does not cover source archives, SBOMs, or releases
