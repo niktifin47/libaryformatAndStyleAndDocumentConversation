@@ -138,3 +138,25 @@ def test_image_sample_size_is_bounded():
 
     assert result.returncode == 2
     assert "--image-count must be between 1 and 32" in result.stderr
+
+
+def test_pdf_constraint_probe_records_timeout_and_memory_limit_outcomes():
+    repository_root = Path(__file__).resolve().parents[2]
+    script = repository_root / "scripts" / "probe_pdf_constraints.py"
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    probe = json.loads(result.stdout)
+
+    assert probe["timeout"]["outcome"] == "timeout_terminated_worker"
+    assert probe["timeout"]["configured_timeout_seconds"] == 0.05
+    assert probe["memory"]["memory_limit_mib"] == 192
+    assert probe["memory"]["allocation_mib"] == 384
+    assert probe["memory"]["outcome"] in {
+        "memory_limit_rejected_allocation",
+        "memory_limited_worker_terminated",
+    }

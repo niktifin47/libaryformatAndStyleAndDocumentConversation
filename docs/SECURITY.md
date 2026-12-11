@@ -211,6 +211,44 @@ This is emulator evidence only, not a representative physical-device survey.
 Performance and PSS on physical Android devices remain unmeasured; do not infer
 device-wide limits from this single run.
 
+### Timeout and memory-limit outcomes
+
+Run the isolation-control probe separately from the PDF samples:
+
+```shell
+python scripts/probe_pdf_constraints.py
+```
+
+The probe starts fresh child processes. Its timeout worker sleeps for two
+seconds under a 50 ms parent deadline; the parent terminates the worker and
+records that forced timeout. Its memory worker receives a 192 MiB process
+address/commit limit (Windows Job Object process memory on Windows,
+`RLIMIT_AS` elsewhere) and attempts a 384 MiB byte-array allocation. The probe
+records either a rejected Python allocation or a process terminated by the OS.
+It does not use or expose document contents.
+
+The Windows reference run on Python 3.14.7 reported:
+
+| Constraint | Configuration | Observed outcome |
+| --- | --- | --- |
+| Timeout | 50 ms deadline, 2 s worker delay | Worker terminated after 0.065214 s |
+| Memory | 192 MiB process limit, 384 MiB allocation | Allocation rejected with `MemoryError` |
+
+All current Python PDF stress tests completed within their 30-second child
+timeouts. The Python benchmark's largest measured peak working set was below
+the 192 MiB probe limit. The Node benchmark's worker has a 120-second timeout
+and completed in under one second in the recorded runs; it does not currently
+apply a hard OS-memory cap, so its RSS numbers are observations, not enforced
+limits. The Android emulator completed both samples; its 148,486,144-byte peak
+sampled PSS was numerically below the separately reported 192 MiB app memory
+class, but PSS and heap-class values measure different things. No PDF sample
+hit a timeout or memory termination in these runs.
+
+The constraint probe validates the outer termination/enforcement mechanism; it
+is not a PDF parser test and does not prove any parser is bounded. For hostile
+documents, enforce CPU time, wall-clock timeout, and process/container memory
+limits externally in the application or deployment environment.
+
 For genuinely hostile PDFs, execute the conversion in a disposable, offline container
 whose image already has a pinned package version and its PDF extra installed. The
 following Linux-shell example mounts only the input read-only and gives output a
