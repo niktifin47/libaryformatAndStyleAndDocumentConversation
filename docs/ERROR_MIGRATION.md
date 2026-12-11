@@ -70,3 +70,17 @@ val html = try {
 
 Android's PDF dependency is resolved by Gradle, so there is no equivalent
 runtime missing-optional-library exception to migrate.
+
+Android DOCX heading styles with an overflowing numeric level now raise
+`DocumentParseException` with the original `NumberFormatException` as cause.
+Representable levels retain the existing 1-6 clamp; non-heading styles remain
+paragraphs. Resource-limit and unsupported-format errors are not reclassified.
+
+DOCX output rejects text containing XML 1.0-forbidden characters, including
+unpaired UTF-16 surrogates, with `DocumentParseException` rather than emitting
+invalid XML or silently encoding a surrogate as `?`. The error identifies the
+code point, not document contents. Valid Unicode is preserved. Explicit
+`removeHiddenCharacters = true` runs on parsed block text before validation and
+preserves list numbering metadata; characters that cleanup does not remove
+(such as U+FFFE/U+FFFF) still fail. Other output formats keep their existing
+character policies.

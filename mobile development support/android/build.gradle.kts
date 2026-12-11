@@ -1,10 +1,12 @@
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.SourcesJar
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 plugins {
     id("com.android.library")
+    id("org.jetbrains.dokka") version "2.3.0"
     id("com.vanniktech.maven.publish") version "0.37.0"
     jacoco
 }
@@ -39,6 +41,24 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+dokka {
+    moduleName.set("api-format-fix-android")
+    dokkaSourceSets.configureEach {
+        suppress.set(name != "main")
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    val dependencyJars = variant.compileConfiguration.incoming.artifactView {
+        attributes.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-classes-jar")
+    }.files
+    // Document shared sources once, with the Android and dependency classpaths.
+    dokka.dokkaSourceSets.register("main") {
+        sourceRoots.from(layout.projectDirectory.dir("src/main/kotlin"))
+        classpath.from(androidComponents.sdkComponents.bootClasspath, dependencyJars)
+    }
 }
 
 mavenPublishing {

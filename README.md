@@ -199,6 +199,12 @@ val pdf = ApiFormatFix.formatContent(
 ```
 
 Text input/output uses `formatText`; `formatContent` handles byte input and output, including DOCX and PDF. PDF support uses PDFBox Android.
+Android DOCX output rejects XML-forbidden controls and unpaired surrogates with
+`DocumentParseException`. Opt-in hidden-character cleanup runs first, preserves
+list starts/restarts, and does not silently sanitize characters outside its
+documented scope. See [the error contract](docs/ERROR_MIGRATION.md#android-comniktifin47apiformatfix).
+Android HTML still uses browser-default heading sizes: `headingSizePt` affects
+DOCX/PDF, not HTML. Changing that appearance (W03) is deferred.
 See [Android integration](docs/ANDROID_INTEGRATION.md) for local Gradle module
 integration and the Maven Central release coordinates.
 

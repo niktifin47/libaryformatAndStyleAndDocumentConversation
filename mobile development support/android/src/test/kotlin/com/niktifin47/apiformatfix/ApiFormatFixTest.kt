@@ -16,7 +16,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.nio.charset.CharacterCodingException
+import java.nio.file.Files
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -147,6 +154,131 @@ class ApiFormatFixTest {
         val pdfText = PDDocument.load(ByteArrayInputStream(pdf)).use(PDFTextStripper()::getText)
         assertTrue("1. Restarted" in pdfText)
         assertTrue("4. Started at four" in pdfText)
+
+        for (hidden in listOf("", "\u2066")) {
+            val cleanupSource = docxWithDocumentXml(
+                """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.replace("First", "Fi${hidden}rst")}</w:body></w:document>""",
+                numbering,
+            )
+            for (format in listOf("md", "html", "docx", "pdf")) {
+                val cleaned = ApiFormatFix.formatContent(
+                    context, cleanupSource, "docx", format, removeHiddenCharacters = true,
+                )
+                val actual = when (format) {
+                    "docx" -> ApiFormatFix.formatContent(context, cleaned, "docx", "md")
+                        .toString(Charsets.UTF_8)
+                    "pdf" -> PDDocument.load(ByteArrayInputStream(cleaned))
+                        .use(PDFTextStripper()::getText)
+                    else -> cleaned.toString(Charsets.UTF_8)
+                }
+                val expected = when (format) {
+                    "html" -> html
+                    "pdf" -> pdfText
+                    else -> markdown
+                }
+                assertEquals("Cleanup must preserve $format list starts and groups", expected, actual)
+            }
+        }
+    }
+
+    @Test
+    fun docxHeadingOverflowHasContextAndPreservesItsCause() {
+        val context = RuntimeEnvironment.getApplication()
+        fun heading(style: String): ByteArray = docxWithDocumentXml(
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="$style"/></w:pPr><w:r><w:t>Title</w:t></w:r></w:p></w:body></w:document>""",
+        )
+        for ((style, expected) in mapOf(
+            "Heading2" to "## Title\n",
+            "Heading99" to "###### Title\n",
+            "CustomTitle" to "Title\n",
+        )) {
+            assertEquals(
+                expected,
+                ApiFormatFix.formatContent(context, heading(style), "docx", "md")
+                    .toString(Charsets.UTF_8),
+            )
+        }
+        val error = assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, heading("Heading2147483648"), "docx", "md")
+        }
+        assertTrue(error.message!!.contains("DOCX"))
+        assertTrue(error.cause is NumberFormatException)
+    }
+
+    @Test(timeout = 15000)
+    fun docxXmlDoesNotResolveExternalEntitiesOrFetchExternalDtds() {
+        val context = RuntimeEnvironment.getApplication()
+        val sentinel = Files.createTempFile("docx-entity-", ".txt")
+        Files.write(sentinel, "LOCAL_SENTINEL_NOT_DOCUMENT_TEXT".toByteArray(Charsets.UTF_8))
+        val requests = AtomicInteger()
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val executor = Executors.newSingleThreadExecutor()
+        val responder = executor.submit {
+            try {
+                while (!server.isClosed) {
+                    server.accept().use { socket ->
+                        requests.incrementAndGet()
+                        socket.getOutputStream().write(
+                            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                .toByteArray(Charsets.US_ASCII),
+                        )
+                    }
+                }
+            } catch (error: SocketException) {
+                if (!server.isClosed) throw error
+            }
+        }
+        try {
+            val namespace = """xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""""
+            val safeDocument = """<w:document $namespace><w:body><w:p><w:r><w:t>Safe</w:t></w:r></w:p></w:body></w:document>"""
+            val network = "http://127.0.0.1:${server.localPort}/sentinel"
+            for ((part, root) in mapOf(
+                "word/document.xml" to "document",
+                "word/numbering.xml" to "numbering",
+            )) {
+                for (uri in listOf(sentinel.toUri().toASCIIString(), network)) {
+                    val xml = """<!DOCTYPE w:$root [<!ENTITY external SYSTEM "$uri">]><w:$root $namespace><w:p><w:r><w:t>&external;</w:t></w:r></w:p></w:$root>"""
+                    val error = assertThrows(DocumentParseException::class.java) {
+                        ApiFormatFix.formatContent(
+                            context,
+                            docxWithEntries(mapOf("word/document.xml" to safeDocument, part to xml)),
+                            "docx", "md",
+                        )
+                    }
+                    assertTrue(error.cause is org.xmlpull.v1.XmlPullParserException)
+                    assertTrue("LOCAL_SENTINEL_NOT_DOCUMENT_TEXT" !in error.message.orEmpty())
+                }
+                val externalDtd = """<!DOCTYPE w:$root SYSTEM "$network"><w:$root $namespace/>"""
+                val output = ApiFormatFix.formatContent(
+                    context,
+                    docxWithEntries(mapOf("word/document.xml" to safeDocument, part to externalDtd)),
+                    "docx", "md",
+                ).toString(Charsets.UTF_8)
+                assertEquals(if (root == "document") "" else "Safe\n", output)
+            }
+            val ignoredStyles = """<!DOCTYPE w:styles SYSTEM "$network"><w:styles $namespace/>"""
+            assertEquals(
+                "Safe\n",
+                ApiFormatFix.formatContent(
+                    context,
+                    docxWithEntries(mapOf(
+                        "word/document.xml" to safeDocument,
+                        "word/styles.xml" to ignoredStyles,
+                    )),
+                    "docx", "md",
+                ).toString(Charsets.UTF_8),
+            )
+        } finally {
+            server.close()
+            executor.shutdown()
+            try {
+                responder.get(2, TimeUnit.SECONDS)
+            } finally {
+                executor.shutdownNow()
+                Files.delete(sentinel)
+            }
+        }
+        assertEquals("DOCX parsing must not make HTTP requests", 0, requests.get())
     }
 
     @Test
@@ -640,16 +772,6 @@ class ApiFormatFixTest {
             )
         }
         assertTrue(docxError.message!!.contains("Could not read DOCX document"))
-        val externalEntityXml =
-            """<!DOCTYPE w:document [<!ENTITY external SYSTEM "file:///etc/passwd">]><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>&external;</w:t></w:r></w:p></w:body></w:document>"""
-        assertThrows(DocumentParseException::class.java) {
-            ApiFormatFix.formatContent(
-                context,
-                docxWithDocumentXml(externalEntityXml),
-                "docx",
-                "md",
-            )
-        }
         assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(context, "not a zip".toByteArray(), "docx", "md")
         }
