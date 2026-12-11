@@ -1,7 +1,11 @@
+import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.SourcesJar
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 
 plugins {
     id("com.android.library")
+    id("com.vanniktech.maven.publish") version "0.37.0"
     jacoco
 }
 
@@ -35,6 +39,41 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+mavenPublishing {
+    configure(AndroidSingleVariantLibrary(
+        variant = "release",
+        javadocJar = JavadocJar.Dokka("dokkaGeneratePublicationHtml"),
+        sourcesJar = SourcesJar.Sources(),
+    ))
+    coordinates("io.github.niktifin47", "LFASADC-android", "0.1")
+    publishToMavenCentral()
+    signAllPublications()
+
+    pom {
+        name.set("LFASADC Android")
+        description.set("Android document conversion and styling toolkit")
+        url.set("https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation")
+        licenses {
+            license {
+                name.set("BSD 3-Clause License")
+                url.set("https://opensource.org/license/bsd-3-clause")
+            }
+        }
+        developers {
+            developer {
+                id.set("niktifin47")
+                name.set("niktifin47")
+                url.set("https://github.com/niktifin47")
+            }
+        }
+        scm {
+            url.set("https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation")
+            connection.set("scm:git:https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation.git")
+            developerConnection.set("scm:git:ssh://git@github.com/niktifin47/libaryformatAndStyleAndDocumentConversation.git")
+        }
+    }
 }
 
 jacoco {

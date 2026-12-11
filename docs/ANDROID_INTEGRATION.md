@@ -1,8 +1,22 @@
 # Android packaging and local integration
 
-**Decision:** Include `mobile development support/android` as a local Gradle
-library module from a pinned source checkout. There is no supported Maven
-coordinate or published Android artifact in this repository.
+The Android library can be included as a local Gradle module. The initial Maven
+Central release is configured for `io.github.niktifin47:LFASADC-android:0.1`;
+the dependency becomes available only after the release is published.
+
+## Maven Central
+
+Once version `0.1` has been published, add `google()` and `mavenCentral()` to
+the application's dependency repositories, then add:
+
+```kotlin
+dependencies {
+    implementation("io.github.niktifin47:LFASADC-android:0.1")
+}
+```
+
+The Android API package remains `com.niktifin47.apiformatfix`. PDFBox Android is
+declared as a transitive dependency.
 
 ## Add the local module
 
@@ -59,7 +73,7 @@ To verify dependency wiring, run
 `./gradlew :app:dependencyInsight --dependency pdfbox-android --configuration debugRuntimeClasspath`.
 The report should show `pdfbox-android` arriving through `project ':api-format-fix'`.
 
-## Why source inclusion
+## Local module considerations
 
 - The [Android module](../mobile%20development%20support/android/build.gradle.kts)
   is already an `com.android.library` project and declares `pdfbox-android`
@@ -68,8 +82,4 @@ The report should show `pdfbox-android` arriving through `project ':api-format-f
 - [CI](../.github/workflows/ci.yml) builds the AAR and runs Android tests and lint.
   That verifies the library build; it does not make the AAR a release. A loose
   AAR would need manual dependency and version management.
-- The [release workflow](../.github/workflows/release.yml) does not publish
-  Android. Maven publication would require agreed coordinates and versions,
-  dependency metadata, release ownership and signing, and a verified consumer
-  build. Revisit it if consumers need distribution independent of repository
-  access and pinning; no publication or credentials are needed for this setup.
+- Source inclusion does not require waiting for a Maven Central release.
