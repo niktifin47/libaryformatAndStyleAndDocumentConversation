@@ -1,10 +1,13 @@
 import fnmatch
+import io
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 from runpy import run_path
+from urllib.error import HTTPError, URLError
 
 import pytest
 import yaml
@@ -178,6 +181,395 @@ def test_release_versions_reject_unreadable_lockfile_metadata(release_check, rel
     )
     assert release_check(release_checkout) == 1
     assert "package-lock.json: cannot read version metadata" in capsys.readouterr().err
+
+
+MAVEN_TEST_CREDENTIALS = {
+    "ORG_GRADLE_PROJECT_mavenCentralUsername": "test-username-sentinel",
+    "ORG_GRADLE_PROJECT_mavenCentralPassword": "test-token-sentinel",
+    "ORG_GRADLE_PROJECT_signingInMemoryKey": "test-private-key-sentinel",
+    "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword": "test-passphrase-sentinel",
+}
+
+
+def run_maven_credential_check(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_maven_credentials.py")],
+        capture_output=True,
+        text=True,
+        env=environment,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("missing", tuple(MAVEN_TEST_CREDENTIALS))
+def test_maven_credentials_reject_missing_without_printing_values(missing):
+    environment = {**os.environ, **MAVEN_TEST_CREDENTIALS}
+    del environment[missing]
+    result = run_maven_credential_check(environment)
+    assert result.returncode == 1
+    assert missing in result.stderr
+    assert all(value not in result.stdout + result.stderr for value in MAVEN_TEST_CREDENTIALS.values())
+
+
+def test_maven_credentials_reject_blank_values_and_accept_present_values():
+    environment = {**os.environ, **MAVEN_TEST_CREDENTIALS}
+    environment["ORG_GRADLE_PROJECT_mavenCentralUsername"] = "   "
+    result = run_maven_credential_check(environment)
+    assert result.returncode == 1
+    assert "ORG_GRADLE_PROJECT_mavenCentralUsername" in result.stderr
+
+    environment.update(MAVEN_TEST_CREDENTIALS)
+    environment["ORG_GRADLE_PROJECT_signingInMemoryKeyPassword"] = ""
+    result = run_maven_credential_check(environment)
+    assert result.returncode == 1
+    assert "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword" in result.stderr
+
+    environment["ORG_GRADLE_PROJECT_signingInMemoryKeyPassword"] = " "
+    result = run_maven_credential_check(environment)
+    assert result.returncode == 0
+    assert all(value not in result.stdout + result.stderr for value in MAVEN_TEST_CREDENTIALS.values())
+
+
+def test_maven_publish_workflow_checks_credentials_before_upload():
+    path = REPO_ROOT / ".github" / "workflows" / "android-maven-publish.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    job = workflow["jobs"]["publish"]
+    steps = job["steps"]
+    index, publish = next(
+        (index, step)
+        for index, step in enumerate(steps)
+        if "publishAndReleaseToMavenCentral" in step.get("run", "")
+    )
+    expected_env = {
+        "ORG_GRADLE_PROJECT_mavenCentralUsername": "${{ secrets.MAVENCENTRALUSERNAME }}",
+        "ORG_GRADLE_PROJECT_mavenCentralPassword": "${{ secrets.MAVENCENTRALPASSWORD }}",
+        "ORG_GRADLE_PROJECT_signingInMemoryKey": "${{ secrets.MAVENSIGNINGKEY }}",
+        "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword": "${{ secrets.MAVENSIGNINGPASSWORD }}",
+    }
+    assert publish["env"] == expected_env
+    assert publish["shell"] == "bash"
+    assert not publish.get("continue-on-error", False)
+    commands = [line.strip() for line in publish["run"].splitlines() if line.strip()]
+    assert commands[0] == "python3 ../scripts/check_maven_credentials.py"
+    assert any("publishAndReleaseToMavenCentral" in line for line in commands[1:])
+    prior = json.dumps([job.get("env", {}), *steps[:index]])
+    assert all(name not in prior for name in expected_env)
+    assert all(value not in prior for value in expected_env.values())
+
+
+def release_git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def commit_release_checkout(root: Path) -> str:
+    release_git(root, "add", "--all")
+    release_git(
+        root,
+        "-c", "user.name=Release Test",
+        "-c", "user.email=release-test@example.invalid",
+        "-c", "commit.gpgsign=false",
+        "-c", "core.hooksPath=",
+        "commit", "-qm", "Release fixture",
+    )
+    return release_git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def coordinated_checkout(release_checkout):
+    gradle = release_checkout / "mobile development support/android/build.gradle.kts"
+    gradle.parent.mkdir(parents=True)
+    gradle.write_text(
+        'mavenPublishing {\n'
+        '    coordinates("io.github.niktifin47", "LFASADC-android", "1.2.3")\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    release_git(release_checkout, "init", "-q")
+    sha = commit_release_checkout(release_checkout)
+    release_git(release_checkout, "-c", "tag.gpgsign=false", "tag", "v1.2.3")
+    return release_checkout, sha
+
+
+@pytest.fixture
+def coordinated_contract(monkeypatch):
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "scripts"))
+    return run_path(str(REPO_ROOT / "scripts" / "check_coordinated_release.py"))
+
+
+@pytest.fixture
+def coordinated_check(coordinated_contract, monkeypatch):
+    check = coordinated_contract["check"]
+    monkeypatch.setitem(check.__globals__, "pypi_version_exists", lambda version: False)
+    monkeypatch.setitem(check.__globals__, "maven_version_exists", lambda version: False)
+    return check
+
+
+def coordinated_options(sha: str) -> dict[str, object]:
+    return {
+        "approved_commit": sha,
+        "tag": "v1.2.3",
+        "python_version": "1.2.3",
+        "maven_version": "1.2.3",
+        "confirm_pypi_unused": True,
+        "confirm_maven_unused": True,
+    }
+
+
+def test_coordinated_release_accepts_clean_exact_approval(coordinated_check, coordinated_checkout):
+    root, sha = coordinated_checkout
+    coordinated_check(root, **coordinated_options(sha))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("approved_commit", "main", "full commit"),
+        ("approved_commit", "0" * 40, "HEAD"),
+        ("tag", "main", "tag"),
+        ("python_version", "1.2.3-SNAPSHOT", "stable"),
+        ("maven_version", "1.2.3-rc.1", "stable"),
+        ("python_version", "01.2.3", "stable"),
+        ("maven_version", "1.2.4", "match"),
+        ("confirm_pypi_unused", False, "PyPI"),
+        ("confirm_maven_unused", False, "Maven"),
+    ],
+)
+def test_coordinated_release_rejects_invalid_identity_or_missing_review(
+    coordinated_check, coordinated_checkout, field, value, message,
+):
+    root, sha = coordinated_checkout
+    options = coordinated_options(sha)
+    options[field] = value
+    with pytest.raises(ValueError, match=message):
+        coordinated_check(root, **options)
+
+
+def test_coordinated_release_rejects_dirty_checkout_and_wrong_tag(
+    coordinated_check, coordinated_checkout,
+):
+    root, sha = coordinated_checkout
+    changelog = root / "CHANGELOG.md"
+    changelog.write_text(changelog.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="clean"):
+        coordinated_check(root, **coordinated_options(sha))
+
+    next_sha = commit_release_checkout(root)
+    with pytest.raises(ValueError, match="tag.*commit"):
+        coordinated_check(root, **coordinated_options(next_sha))
+
+
+@pytest.mark.parametrize(
+    ("path", "replacement", "message"),
+    [
+        (
+            "mobile development support/android/build.gradle.kts",
+            (
+                'mavenPublishing {\n'
+                '    coordinates("io.github.niktifin47", "LFASADC-android", "1.2.4")\n'
+                '}\n'
+            ),
+            "Maven",
+        ),
+        (
+            "mobile development support/android/build.gradle.kts",
+            (
+                'mavenPublishing {\n'
+                '    coordinates("io.github.other", "LFASADC-android", "1.2.3")\n'
+                '}\n'
+            ),
+            "coordinates",
+        ),
+        ("npm package/package.json", '{"version": "1.2.4"}', "package.json"),
+    ],
+)
+def test_coordinated_release_rejects_committed_metadata_mismatch(
+    coordinated_check, coordinated_checkout, path, replacement, message,
+):
+    root, _ = coordinated_checkout
+    (root / path).write_text(replacement, encoding="utf-8")
+    sha = commit_release_checkout(root)
+    release_git(root, "-c", "tag.gpgsign=false", "tag", "-f", "v1.2.3")
+    with pytest.raises(ValueError, match=message):
+        coordinated_check(root, **coordinated_options(sha))
+
+
+@pytest.mark.parametrize(
+    ("function_name", "message"),
+    [("pypi_version_exists", "PyPI"), ("maven_version_exists", "Maven")],
+)
+def test_coordinated_release_rejects_publicly_reused_versions(
+    coordinated_check, coordinated_checkout, monkeypatch, function_name, message,
+):
+    root, sha = coordinated_checkout
+    monkeypatch.setitem(coordinated_check.__globals__, function_name, lambda version: True)
+    with pytest.raises(ValueError, match=message):
+        coordinated_check(root, **coordinated_options(sha))
+
+
+class RegistryResponse(io.BytesIO):
+    def __init__(self, url: str, body: bytes):
+        super().__init__(body)
+        self.status = 200
+        self.url = url
+
+    def geturl(self) -> str:
+        return self.url
+
+
+def test_coordinated_pypi_lookup_detects_equivalent_release_versions(
+    coordinated_contract, monkeypatch,
+):
+    lookup = coordinated_contract["pypi_version_exists"]
+    body = json.dumps({
+        "meta": {"api-version": "1.4"},
+        "name": "lfsdc",
+        "versions": ["1.2.3.0", "2.0.0rc1"],
+    }).encode()
+    def open_index(request, timeout):
+        if request.full_url == coordinated_contract["PYPI_INDEX"]:
+            return RegistryResponse(request.full_url, body)
+        raise HTTPError(request.full_url, 404, "Not Found", None, None)
+
+    monkeypatch.setitem(lookup.__globals__, "urlopen", open_index)
+    assert lookup("1.2.3")
+    assert not lookup("2.0.0")
+
+
+def test_coordinated_registry_lookup_checks_version_and_artifact_urls(
+    coordinated_contract, monkeypatch,
+):
+    pypi = coordinated_contract["pypi_version_exists"]
+    maven = coordinated_contract["maven_version_exists"]
+    body = json.dumps({
+        "meta": {"api-version": "1.4"},
+        "name": "lfsdc",
+        "versions": ["1.2.2"],
+    }).encode()
+
+    def open_registry(request, timeout):
+        if request.full_url == coordinated_contract["PYPI_INDEX"]:
+            return RegistryResponse(request.full_url, body)
+        if request.full_url.endswith("/json") or request.full_url.endswith(".pom"):
+            return RegistryResponse(request.full_url, b"")
+        raise HTTPError(request.full_url, 404, "Not Found", None, None)
+
+    monkeypatch.setitem(pypi.__globals__, "urlopen", open_registry)
+    assert pypi("1.2.3")
+    assert maven("1.2.3")
+
+
+def test_coordinated_maven_lookup_checks_metadata_when_artifacts_are_missing(
+    coordinated_contract, monkeypatch,
+):
+    lookup = coordinated_contract["maven_version_exists"]
+    body = (
+        b"<metadata><groupId>io.github.niktifin47</groupId>"
+        b"<artifactId>LFASADC-android</artifactId>"
+        b"<versioning><versions><version>1.2.3</version></versions></versioning></metadata>"
+    )
+
+    def open_registry(request, timeout):
+        if request.full_url == coordinated_contract["MAVEN_METADATA"]:
+            return RegistryResponse(request.full_url, body)
+        raise HTTPError(request.full_url, 404, "Not Found", None, None)
+
+    monkeypatch.setitem(lookup.__globals__, "urlopen", open_registry)
+    assert lookup("1.2.3")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not xml",
+        b"<!DOCTYPE metadata><metadata/>",
+        (
+            b"<metadata><groupId>io.github.niktifin47</groupId>"
+            b"<artifactId>LFASADC-android</artifactId></metadata>"
+        ),
+    ],
+)
+def test_coordinated_maven_lookup_rejects_invalid_metadata(
+    coordinated_contract, monkeypatch, body,
+):
+    lookup = coordinated_contract["maven_version_exists"]
+
+    def open_registry(request, timeout):
+        if request.full_url == coordinated_contract["MAVEN_METADATA"]:
+            return RegistryResponse(request.full_url, body)
+        raise HTTPError(request.full_url, 404, "Not Found", None, None)
+
+    monkeypatch.setitem(lookup.__globals__, "urlopen", open_registry)
+    with pytest.raises(ValueError, match="Maven"):
+        lookup("1.2.3")
+
+
+@pytest.mark.parametrize("body", [b"not json", b'{"name": "lfsdc", "versions": []}'])
+def test_coordinated_pypi_lookup_rejects_invalid_index(coordinated_contract, monkeypatch, body):
+    lookup = coordinated_contract["pypi_version_exists"]
+    monkeypatch.setitem(
+        lookup.__globals__, "urlopen",
+        lambda request, timeout: RegistryResponse(request.full_url, body),
+    )
+    with pytest.raises(ValueError, match="PyPI"):
+        lookup("1.2.3")
+
+
+def test_coordinated_registry_lookup_fails_closed(coordinated_contract, monkeypatch):
+    pypi = coordinated_contract["pypi_version_exists"]
+    maven = coordinated_contract["maven_version_exists"]
+
+    def missing(request, timeout):
+        raise HTTPError(request.full_url, 404, "Not Found", None, None)
+
+    monkeypatch.setitem(pypi.__globals__, "urlopen", missing)
+    assert not maven("1.2.3")
+    with pytest.raises(ValueError, match="PyPI.*404"):
+        pypi("1.2.3")
+
+    def unavailable(request, timeout):
+        raise URLError("unavailable")
+
+    monkeypatch.setitem(pypi.__globals__, "urlopen", unavailable)
+    with pytest.raises(ValueError, match="Maven"):
+        maven("1.2.3")
+
+    def forbidden(request, timeout):
+        raise HTTPError(request.full_url, 403, "Forbidden", None, None)
+
+    monkeypatch.setitem(pypi.__globals__, "urlopen", forbidden)
+    with pytest.raises(ValueError, match="Maven.*403"):
+        maven("1.2.3")
+
+    def redirected_missing(request, timeout):
+        raise HTTPError("https://other.invalid/", 404, "Not Found", None, None)
+
+    monkeypatch.setitem(pypi.__globals__, "urlopen", redirected_missing)
+    with pytest.raises(ValueError, match="Maven.*404"):
+        maven("1.2.3")
+
+
+def test_coordinated_release_cli_reports_invalid_approval():
+    result = subprocess.run(
+        [
+            sys.executable, str(REPO_ROOT / "scripts" / "check_coordinated_release.py"),
+            "--approved-commit", "main",
+            "--tag", "v1.2.3",
+            "--python-version", "1.2.3",
+            "--maven-version", "1.2.3",
+            "--confirm-pypi-unused",
+            "--confirm-maven-unused",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "full commit" in result.stderr
 
 
 def test_shared_fixture_and_gate_changes_trigger_all_platform_checks():
