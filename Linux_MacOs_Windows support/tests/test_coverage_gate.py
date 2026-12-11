@@ -207,8 +207,10 @@ def test_maven_credentials_reject_missing_without_printing_values(missing):
     del environment[missing]
     result = run_maven_credential_check(environment)
     assert result.returncode == 1
-    assert missing in result.stderr
-    assert all(value not in result.stdout + result.stderr for value in MAVEN_TEST_CREDENTIALS.values())
+    output = result.stdout + result.stderr
+    assert result.stderr == "Missing required Maven publishing credentials.\n"
+    assert all(name not in output for name in MAVEN_TEST_CREDENTIALS)
+    assert all(value not in output for value in MAVEN_TEST_CREDENTIALS.values())
 
 
 def test_maven_credentials_reject_blank_values_and_accept_present_values():
@@ -216,13 +218,13 @@ def test_maven_credentials_reject_blank_values_and_accept_present_values():
     environment["ORG_GRADLE_PROJECT_mavenCentralUsername"] = "   "
     result = run_maven_credential_check(environment)
     assert result.returncode == 1
-    assert "ORG_GRADLE_PROJECT_mavenCentralUsername" in result.stderr
+    assert result.stderr == "Missing required Maven publishing credentials.\n"
 
     environment.update(MAVEN_TEST_CREDENTIALS)
     environment["ORG_GRADLE_PROJECT_signingInMemoryKeyPassword"] = ""
     result = run_maven_credential_check(environment)
     assert result.returncode == 1
-    assert "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword" in result.stderr
+    assert result.stderr == "Missing required Maven publishing credentials.\n"
 
     environment["ORG_GRADLE_PROJECT_signingInMemoryKeyPassword"] = " "
     result = run_maven_credential_check(environment)
