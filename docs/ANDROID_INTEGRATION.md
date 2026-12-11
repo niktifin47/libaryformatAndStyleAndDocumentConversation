@@ -83,3 +83,31 @@ The report should show `pdfbox-android` arriving through `project ':api-format-f
   That verifies the library build; it does not make the AAR a release. A loose
   AAR would need manual dependency and version management.
 - Source inclusion does not require waiting for a Maven Central release.
+
+## Reproducible consumer check (X01)
+
+The [minimal consumer](../mobile%20development%20support/consumer) is a separate
+Gradle application build, not another library unit-test source set. It includes
+the library as `:api-format-fix`, sets `minSdk` 23, and declares no direct PDFBox
+dependency. From `mobile development support`, with JDK 17 and SDK 35 configured:
+
+```powershell
+.\gradlew.bat -p .\consumer :app:assembleDebug :app:testDebugUnitTest :app:dependencyInsight --dependency pdfbox-android --configuration debugRuntimeClasspath --no-daemon --console=plain
+```
+
+On Linux/macOS replace `.\gradlew.bat -p .\consumer` with
+`./gradlew -p ./consumer`. The test converts Markdown to DOCX, HTML, PDF and back
+to text through the public API. The debug APK is written to
+`consumer/app/build/outputs/apk/debug/app-debug.apk`. Dependency insight must
+show `pdfbox-android:2.0.27.0` through the library project.
+
+The library owns its Dokka plugin and source-set configuration so consumers
+do not need to replicate the toolkit root's documentation setup. Previously,
+the standalone application failed during configuration because the Maven
+Javadoc task referenced a Dokka task applied only by the toolkit root.
+This local build does not sign or publish anything.
+
+Consumer unit tests run on Robolectric SDK 35. Building a minimum-SDK-23 APK
+does not prove execution on API 23; device/emulator execution remains X03.
+This check also does not verify a published Maven artifact or replace W10's
+Kotlin/Java release-artifact consumer checks.

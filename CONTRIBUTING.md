@@ -139,6 +139,136 @@ unchanged and does not promise byte-identical rebuilds. Before making that
 claim, fix the release toolchain and source archive timestamps, then compare
 both artifact hashes in independent builds on the release runner.
 
+## Android revision-bound coverage baseline
+
+Measure before changing production code or tests. Record `git rev-parse HEAD`
+and `git status --short` together: a dirty checkout is not a baseline for its
+HEAD commit. Use JDK 17 and set `ANDROID_HOME` to the installed SDK for this
+shell only. Do not reuse another checkout's reports.
+
+From the repository root, run this PowerShell block. It measures one clean
+module build/test/report run and one forced warm test/report run. Dependency
+downloads remain cached in both; "cold" does not mean a cleared machine cache.
+Both use a fresh single-use Gradle daemon and disable the build cache. It
+rejects missing/stale reports and failed/skipped tests before reporting counts.
+
+```powershell
+& {
+    $ErrorActionPreference = "Stop"
+    git rev-parse HEAD
+    git status --short
+    Get-Content (Join-Path $env:ANDROID_HOME "platforms\android-35\source.properties")
+    Get-Content (Join-Path $env:ANDROID_HOME "build-tools\35.0.0\source.properties")
+    Push-Location "mobile development support"
+    try {
+        .\gradlew.bat --version
+        if ($LASTEXITCODE -ne 0) { throw "Cannot identify Gradle/JDK" }
+        foreach ($mode in @("cold", "warm")) {
+            $tasks = if ($mode -eq "cold") {
+                @(":android:clean", ":android:testDebugUnitTest", ":android:createDebugUnitTestCoverageReport")
+            } else {
+                @(":android:testDebugUnitTest", "--rerun", ":android:createDebugUnitTestCoverageReport", "--rerun")
+            }
+            $start = Get-Date
+            .\gradlew.bat @tasks --no-build-cache --no-daemon --console=plain
+            $elapsed = ((Get-Date) - $start).TotalSeconds
+            if ($LASTEXITCODE -ne 0) { throw "$mode run failed" }
+            $report = Get-Item "android\build\reports\coverage\test\debug\report.xml"
+            $tests = @(Get-ChildItem "android\build\test-results\testDebugUnitTest\TEST-*.xml")
+            if ($report.LastWriteTime -lt $start -or $tests.Count -eq 0 -or
+                ($tests | Where-Object LastWriteTime -lt $start)) {
+                throw "Missing or stale $mode reports"
+            }
+            python ..\scripts\check_coverage.py android $report.FullName
+            if ($LASTEXITCODE -ne 0) { throw "$mode coverage gate failed" }
+            [xml]$coverage = Get-Content $report.FullName
+            foreach ($source in $coverage.report.package.sourcefile) {
+                $source.name
+                $source.counter | Where-Object type -In "LINE", "BRANCH" | Format-Table
+            }
+            $totals = @{tests=0; failures=0; errors=0; skipped=0; time=0.0}
+            foreach ($test in $tests) {
+                [xml]$suite = Get-Content $test.FullName
+                foreach ($key in @("tests", "failures", "errors", "skipped", "time")) {
+                    $totals[$key] += [double]$suite.testsuite.GetAttribute($key)
+                }
+            }
+            if ($totals.tests -eq 0 -or $totals.failures -or $totals.errors -or $totals.skipped) {
+                throw "Incomplete or failing $mode test inventory"
+            }
+            "$mode wall seconds: $elapsed"
+            $totals | ConvertTo-Json
+        }
+    } finally { Pop-Location }
+}
+```
+
+### U01 baseline and U02 behavior priorities
+
+Measured on 2026-12-11 at clean commit
+`42cfc87080fbf58412b4573faee9de0582b88a27`, before the Android first-batch
+changes: Windows 11 amd64, Oracle JDK 17.0.12+8, Gradle 9.9.3, AGP 9.5.3,
+Android SDK 35 revision 2, Build Tools 35.0.0, Robolectric SDK 35,
+JaCoCo 0.8.12. These are JVM/Robolectric results, not device results.
+
+| Source | Covered/total lines | Covered/total branches |
+| --- | --- | --- |
+| `ApiFormatFix.kt` | 962/1077 | 611/814 |
+| `OklchColor.kt` | 60/60 | 68/68 |
+| Aggregate | 1022/1137 | 679/882 |
+
+Both runs passed 47 tests with zero failures, errors, or skips and identical
+coverage. Clean wall time was 23.214 seconds; warm wall time was 13.590 seconds.
+Summed JUnit suite times were 3.896 and 3.914 seconds respectively. These are
+single observations on a shared host, not performance budgets. The existing
+coverage gate passed; its thresholds were not changed.
+
+The following U02 ranking uses the baseline JaCoCo method/line counters and
+caller-visible consequences. Locations refer to that commit, not later edits.
+Missed branches are leads, not demonstrated defects; test names identify
+existing evidence or a proposed extension.
+
+| Rank | Baseline location / missed branches | Caller outcome and focused next case |
+| --- | --- | --- |
+| 1 | `validateZipDirectory`, lines 1060-1177: 36 | Malformed/ZIP64 metadata must fail explicitly before extraction. Extend `docxZipEntryCountAndCentralDirectoryLimitsApply` with truncated records and inconsistent offsets (V02/J03). |
+| 2 | `parseDocx`, lines 762-929: 44 | Reader failures must preserve category/cause rather than leak numeric errors. Extend `malformedDocumentsHaveFormatDiagnostics`; reproduce oversized heading style IDs (W01/U03). |
+| 3 | `parseNumbering`, lines 931-1057: 67 | Missing IDs, overrides and levels affect numbering and restarts. Extend `docxNumberingPreservesOrderBulletsAndRestarts` with missing definitions and adjacent groups; test cleanup separately (W02). |
+| 4 | `LimitedWriter.write`, lines 1407-1421: 3; incremental `checkTextSize`, lines 1392-1397: 3 | Extracted-text limits must count code points across writes and reject one-over boundaries. Add supplementary-character and split-surrogate writer evidence through public PDF/DOCX conversion (V07/W08). |
+| 5 | `formatTextWithStyle` and inspection entry points, lines 223-455 | Unsupported formats must not bypass gates through overloads; add empty/unsupported extensions for `inspectText`/`inspectContent` and custom-template string calls (W09). |
+| 6 | Both `resolveStyle` overloads, lines 557-600: 14 | Invalid names, nonfinite/nonpositive sizes and font names must retain explicit option errors. Extend `customTemplateAndColorsAreSupportedAndValidated` (P04). |
+| 7 | Cleanup and `isSuspicious`, lines 525-553: 4 | Cleanup must preserve structure and valid Unicode. Extend `hiddenCharacterInspectionAndCleanupAreOptIn` with surrogate/control boundaries, plus numbering metadata checks (W02/W04). |
+| 8 | `wrapText` / `wrapStyledText`, lines 1596-1662: 8 | Long words and bold runs may exceed PDF margins despite extractable text. Add measured coordinates and wrapping/page-boundary assertions, not extraction-only checks (U05). |
+| 9 | `renderPdf` line 1501 and `documentXml` line 1309: 2 | Ordered-list starts/fallbacks must remain consistent across outputs. Reuse the existing DOCX numbering case with cleanup on/off and separate numbering groups (W02). |
+| 10 | `strongSpans` line 1573: 1 | Newlines within bold spans must retain text order and emphasis boundaries. Add a multiline strong-span rendering case (U05/W06). |
+
+Kotlin-generated default-argument/data-class methods and null-check/elvis
+branches remain in the report. A missed fallback such as `orderedNumberIds[index]
+?: 2` may be unreachable under current parser invariants; do not manufacture
+public behavior or exclude code merely to increase coverage. The baseline
+Markdown parser had no missed branches, and color had 68/68 branches; U04/U06
+should assess assertion quality rather than assume missing branch coverage.
+
+First-batch verification on top of this baseline (not a new clean-main baseline)
+passed 54 library tests and one separate consumer test, with no failures,
+errors or skips. Aggregate coverage was 1041/1162 lines and 712/912 branches;
+`ApiFormatFix.kt` contributed 981/1102 lines and 644/844 branches, while color
+remained 60/60 lines and 68/68 branches. Branch coverage increased, but the line
+percentage decreased as production code changed; neither exclusions nor lower
+gates were used. U08 targets have not been met or adopted.
+
+Assembly, lint, the existing coverage gate and a nonempty Dokka Javadoc JAR
+(67 HTML entries including public API pages) passed. Lint reported seven
+warnings: SDK/dependency update suggestions and three trust-manager findings
+inside the transitive Bouncy Castle JAR. These warnings are not resolved by
+the XML/HTML regression checks. Python lint/build and all 228 tests passed;
+use a worktree-local import path or environment rather than another checkout's
+editable install. No npm files changed.
+
+W01/W02/W04 have focused fixes; W03 was reproduced and explicitly deferred to
+preserve existing HTML appearance. Device testing, higher coverage gates and
+publication remain separate work. No milestone is automatically closed by
+these local results.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and

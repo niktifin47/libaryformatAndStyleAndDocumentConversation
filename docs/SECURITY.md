@@ -13,6 +13,23 @@
 - Disable interactive prompts in automation (--remove-hidden-characters when cleanup is intended) and handle errors without exposing sensitive paths/content.
 - Review CodeQL and CI results independently; passing tests/builds are not a security guarantee.
 
+## Android DOCX XML and HTML regression evidence
+
+Android disables `FEATURE_PROCESS_DOCDECL` in both XML readers:
+`word/document.xml` and `word/numbering.xml`. `word/styles.xml` is size-checked
+but not parsed. The V01 Robolectric SDK 35 regression uses a temporary,
+non-sensitive sentinel file and a loopback-only HTTP responder: external entity
+references fail with `DocumentParseException` and an XML parser cause, external
+DTDs are not fetched, and styles declarations are ignored. No external host or
+real user file is used. The sentinel is not expanded into output or diagnostics.
+This is JVM parser evidence, not a guarantee for every Android device/provider;
+device checks remain a separate objective.
+
+The V08 HTML regression checks exact heading, paragraph, unordered-list and
+ordered-list output for tags, quotes, ampersands and entity-looking text.
+Input stays escaped text through both text and context-taking entry points.
+Android HTML input remains unsupported.
+
 ## PDF isolation example
 
 The benchmark script can generate a reproducible synthetic stress sample or measure a

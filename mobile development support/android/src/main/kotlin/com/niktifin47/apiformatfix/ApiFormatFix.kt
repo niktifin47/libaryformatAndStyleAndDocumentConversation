@@ -69,7 +69,7 @@ data class ResourceLimits(
 /** A built-in or caller-configured resource limit was exceeded. */
 class ResourceLimitException(message: String) : IllegalArgumentException(message)
 
-/** The input cannot be parsed, for example because a PDF is malformed or encrypted. */
+/** A document cannot be parsed or its text cannot be represented as valid DOCX XML. */
 class DocumentParseException(message: String, cause: Throwable? = null) :
     IllegalArgumentException(message, cause)
 
@@ -247,7 +247,10 @@ object ApiFormatFix {
         )
     }
 
-    /** Convert a Markdown, CV, or plain-text string; text outputs are UTF-8 bytes. */
+    /**
+     * Convert a Markdown, CV, or plain-text string; text outputs are UTF-8 bytes.
+     * DOCX rejects XML-forbidden characters after optional hidden-character cleanup.
+     */
     @JvmStatic
     fun formatContent(
         context: Context,
@@ -264,13 +267,12 @@ object ApiFormatFix {
                 "String input supports only .md, .cv, and .txt formats.",
             )
         }
-        return formatContent(
+        return formatContentWithStyle(
             context,
-            inputData.toByteArray(Charsets.UTF_8),
+            inputData,
             inputFormat,
             outputFormat,
-            preset,
-            colorScheme,
+            resolveStyle(preset, colorScheme),
             resourceLimits,
             removeHiddenCharacters,
         )
@@ -293,13 +295,12 @@ object ApiFormatFix {
                 "String input supports only .md, .cv, and .txt formats.",
             )
         }
-        return formatContent(
+        return formatContentWithStyle(
             context,
-            inputData.toByteArray(Charsets.UTF_8),
+            inputData,
             inputFormat,
             outputFormat,
-            preset,
-            colorScheme,
+            resolveStyle(preset, colorScheme),
             resourceLimits,
             removeHiddenCharacters,
         )
@@ -351,6 +352,30 @@ object ApiFormatFix {
         resourceLimits,
         removeHiddenCharacters,
     )
+
+    private fun formatContentWithStyle(
+        context: Context,
+        inputData: String,
+        inputFormat: String,
+        outputFormat: String,
+        style: DocumentStyle,
+        resourceLimits: ResourceLimits?,
+        removeHiddenCharacters: Boolean,
+    ): ByteArray {
+        if (normalizeSuffix(outputFormat) != ".docx") {
+            return formatContentWithStyle(
+                context, inputData.toByteArray(Charsets.UTF_8), inputFormat, outputFormat,
+                style, resourceLimits, removeHiddenCharacters,
+            )
+        }
+        // Parse before encoding so invalid UTF-16 cannot silently become '?' in DOCX.
+        val suffix = normalizeSuffix(inputFormat)
+        checkInputSize(inputData.toByteArray(Charsets.UTF_8).size.toLong(), suffix, resourceLimits)
+        var document = parseMarkdown(inputData)
+        checkTextSize(document, suffix, resourceLimits)
+        if (removeHiddenCharacters) document = removeSuspiciousCharacters(document)
+        return renderDocx(document, style)
+    }
 
     private fun formatContentWithStyle(
         context: Context,
@@ -536,7 +561,7 @@ object ApiFormatFix {
             }
             offset += Character.charCount(codePoint)
         }
-        DocumentBlock(block.kind, cleaned.toString())
+        block.copy(text = cleaned.toString())
     }
 
     private fun isSuspicious(codePoint: Int): Boolean {
@@ -884,8 +909,17 @@ ${output.joinToString("\n")}
                                 .find(paragraphStyle)
                             val definition = numId?.let { numbering[it to numberingLevel] }
                             val kind = when {
-                                heading != null ->
-                                    "heading${heading.groupValues[1].toInt().coerceIn(1, 6)}"
+                                heading != null -> {
+                                    val level = try {
+                                        heading.groupValues[1].toInt().coerceIn(1, 6)
+                                    } catch (error: NumberFormatException) {
+                                        throw DocumentParseException(
+                                            "Could not read DOCX document: invalid heading level.",
+                                            error,
+                                        )
+                                    }
+                                    "heading$level"
+                                }
                                 definition != null -> definition.kind
                                 paragraphStyle.contains("list", ignoreCase = true) || hasNumbering ->
                                     if (paragraphStyle.contains("number", ignoreCase = true) ||
@@ -1257,6 +1291,7 @@ ${output.joinToString("\n")}
     }
 
     private fun renderDocx(document: List<DocumentBlock>, style: DocumentStyle): ByteArray {
+        document.forEach { validateXmlText(it.text) }
         val output = ByteArrayOutputStream()
         val orderedNumbering = orderedNumbering(document)
         ZipOutputStream(output).use { zip ->
@@ -1268,6 +1303,23 @@ ${output.joinToString("\n")}
             zipEntry(zip, "word/_rels/document.xml.rels", documentRelationshipsXml)
         }
         return output.toByteArray()
+    }
+
+    private fun validateXmlText(text: String) {
+        var offset = 0
+        while (offset < text.length) {
+            val codePoint = text.codePointAt(offset)
+            if (codePoint !in 0x20..0xD7FF && codePoint !in 0xE000..0xFFFD &&
+                codePoint !in 0x10000..0x10FFFF &&
+                codePoint != 0x09 && codePoint != 0x0A && codePoint != 0x0D
+            ) {
+                throw DocumentParseException(
+                    "Cannot write DOCX document: invalid XML character " +
+                        "U+${codePoint.toString(16).uppercase(Locale.ROOT).padStart(4, '0')}.",
+                )
+            }
+            offset += Character.charCount(codePoint)
+        }
     }
 
     private fun orderedNumbering(document: List<DocumentBlock>): Pair<List<Int?>, List<Int>> {
