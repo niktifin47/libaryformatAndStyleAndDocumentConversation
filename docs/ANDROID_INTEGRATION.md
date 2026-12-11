@@ -1,13 +1,46 @@
 # Android packaging and local integration
 
-The Android library can be included as a local Gradle module. The initial Maven
-Central release is configured for `io.github.niktifin47:LFASADC-android:0.1`;
-the dependency becomes available only after the release is published.
+The Android library can be included as a local Gradle module. Maven Central
+publishing is configured for `io.github.niktifin47:LFASADC-android:0.1`, but
+the configuration alone does not make the dependency available.
+
+## Distribution status
+
+On 2026-12-11, Maven Central returned HTTP 404 for the configured version's
+[POM](https://repo.maven.apache.org/maven2/io/github/niktifin47/LFASADC-android/0.1/LFASADC-android-0.1.pom)
+and [AAR](https://repo.maven.apache.org/maven2/io/github/niktifin47/LFASADC-android/0.1/LFASADC-android-0.1.aar).
+The version was therefore not publicly resolvable at that time.
+
+The owner requested a Maven release in [Objective Y](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/354).
+On 2026-12-11, a [search of public issue titles and bodies](https://github.com/search?q=repo%3Aniktifin47%2FlibaryformatAndStyleAndDocumentConversation%20is%3Aissue%20android%20in%3Atitle%2Cbody%20-author%3Aniktifin47&type=issues)
+for `android`, excluding issues authored by the owner, returned no matches.
+This does not measure interest expressed in comments or other channels, or
+downstream use.
+
+On the same date, the owner reported that the namespace is verified in the
+Central Portal and that no `0.1` deployment exists. These portal details were
+not independently verified by the public repository check.
+
+Keep these states distinct when assessing a release:
+
+- **Configured:** The Gradle publication and manual GitHub workflow exist.
+  This does not verify namespace ownership or prove an upload occurred.
+- **Staged:** A deployment appears in the Central Portal but has not been
+  published. It may still be validating or awaiting action.
+- **Published:** The Central Portal reports the deployment as published.
+  Public repository propagation may still be pending.
+- **Available:** The exact POM and AAR are accessible from Maven Central and a
+  clean Android consumer resolves them successfully.
+
+Before a release, confirm namespace verification and any deployment status in
+the Central Portal. A public 404 does not prove that no deployment exists. Do
+not include credentials or private keys in the record. Local source inclusion
+remains supported regardless of a future Maven release.
 
 ## Maven Central
 
-Once version `0.1` has been published, add `google()` and `mavenCentral()` to
-the application's dependency repositories, then add:
+Once version `0.1` is available and verified, add `google()` and
+`mavenCentral()` to the application's dependency repositories, then add:
 
 ```kotlin
 dependencies {
