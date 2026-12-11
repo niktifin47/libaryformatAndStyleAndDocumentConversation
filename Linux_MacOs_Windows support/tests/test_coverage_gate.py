@@ -754,6 +754,27 @@ def test_pr_close_workflows_do_not_route_to_legacy_project():
     assert not legacy_routes, f"PR-close jobs still route to legacy Project 1: {legacy_routes}"
 
 
+def test_ci_limits_hosted_runner_and_registry_flakes():
+    workflow = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    jobs = workflow["jobs"]
+
+    assert jobs["test-macos"]["runs-on"] == "macos-15"
+    assert jobs["linux-distros"]["strategy"]["max-parallel"] == "2"
+    container_step = next(
+        step
+        for step in jobs["linux-distros"]["steps"]
+        if "docker run" in step.get("run", "")
+    )
+    script = container_step["run"]
+    assert 'docker pull "$IMAGE"' in script
+    assert "for attempt in 1 2 3 4" in script
+    assert 'sleep "$((attempt * 10))"' in script
+    assert "docker run --pull=never" in script
+
+
 def test_external_uses_are_pinned_and_checkout_is_consistent():
     github = SCRIPT.parents[1] / ".github"
     paths = sorted(
@@ -865,9 +886,10 @@ def test_linux_distribution_job_installs_git_and_retries_image_pulls():
         if step.get("name") == "Test in Linux distribution container"
     )
 
-    assert 'for attempt in 1 2 3; do' in script
+    assert 'for attempt in 1 2 3 4; do' in script
     assert 'if docker pull "$IMAGE"; then' in script
-    assert script.index('docker pull "$IMAGE"') < script.index("docker run --rm")
+    assert '[ "$attempt" -eq 4 ]' in script
+    assert script.index('docker pull "$IMAGE"') < script.index("docker run --pull=never --rm")
     assert 'sleep "$((attempt * 10))"' in script
     assert "apt-get install -y git python3 python3-pip python3-venv" in script
     assert "pacman -Syu --noconfirm git python python-pip" in script
