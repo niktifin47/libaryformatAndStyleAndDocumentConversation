@@ -494,7 +494,8 @@ def test_linux_distribution_job_retries_transient_image_pull_failures():
         if step.get("name") == "Test in Linux distribution container"
     )
 
-    assert 'for attempt in 1 2 3; do' in script
+    assert 'for attempt in 1 2 3 4; do' in script
     assert 'if docker pull "$IMAGE"; then' in script
-    assert script.index('docker pull "$IMAGE"') < script.index("docker run --rm")
+    assert 'Unable to pull $IMAGE after $attempt attempts' in script
+    assert script.index('docker pull "$IMAGE"') < script.index("docker run --pull=never --rm")
     assert 'sleep "$((attempt * 10))"' in script
