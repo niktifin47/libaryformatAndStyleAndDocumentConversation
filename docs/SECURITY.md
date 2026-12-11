@@ -379,6 +379,40 @@ memory or CPU bound from `max_input_bytes`, `max_pdf_pages`, or `max_text_chars`
 use process/container controls from the timeout and memory-limit probe for
 hostile-input isolation.
 
+### Measured-decision and tracker reconciliation
+
+Objective I did not produce a measured library defect that justifies changing
+parser defaults, resource-limit semantics, or public compatibility:
+
+| Observation | Decision |
+| --- | --- |
+| No generated sample timed out, was memory-killed, crashed, or failed unexpectedly | No production parser change |
+| Input, page, and text limits accepted exact boundaries and rejected one-below boundaries | Preserve the documented limit behavior and option names |
+| Page limits run after parser/page-tree load; text limits run during or after page materialization | Keep documenting the parser-startup allocation gap; do not describe these options as a sandbox |
+| Memory metrics differed by runtime and included worker/device setup to different degrees | Do not compare them as a common bound or derive new defaults from them |
+| Android has emulator evidence but no representative physical-device runs | Keep #191 open; do not generalize emulator PSS to real-device safety |
+| Isolation controls terminated a timed-out worker and rejected an over-limit allocation | Treat process/container isolation as the required hostile-input boundary |
+
+A targeted production fix should be proposed only if later evidence records a
+reproducible crash, timeout, unhandled parser error, cross-platform boundary
+divergence, or unacceptable externally enforced resource outcome on a safe,
+legally shareable sample. The proposal must identify the affected runtime,
+enforcement stage, reproducing hash/environment, expected compatibility, and
+focused tests before implementation. The present evidence supports no such fix.
+
+Reconciliation for the related trackers:
+
+- **#92 / D10:** retain the closed state. Its deterministic benchmark and
+  caveats remain the original investigation; #390 adds Objective I evidence and
+  explicitly corrects any reading of "worst case" as a universal guarantee.
+- **#82 / Objective D:** all D01-D15 issue milestones are closed, so the
+  tracker has completed its linked scope. Closing the tracker itself is a
+  project-management action, not a parser decision, and should be recorded
+  separately after owner review.
+- **#185 / Objective I:** #191 is the only remaining implementation gap after
+  #197; keep the tracker open until representative Android evidence is
+  available or the objective is intentionally replanned.
+
 For genuinely hostile PDFs, execute the conversion in a disposable, offline
 container whose image already has pinned package versions and its PDF extra
 installed. The following Linux-shell example starts a read-only, non-networked
