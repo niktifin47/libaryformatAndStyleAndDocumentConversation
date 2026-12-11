@@ -69,6 +69,88 @@ bounds. Retain the current PDF behavior and limits until isolated measurements
 show a repeatable problem; do not infer a new parser limit from synthetic samples
 alone.
 
+### Reproducibility contract
+
+Record the repository commit, command line, runtime version, parser and generator
+versions, OS/architecture, device or emulator identity, sample hash, byte size,
+page/object/image counts, configured library and process limits, result, and
+failure/exit status. Do not record PDF contents or private file paths.
+
+From the repository root, the current Python measurements can be reproduced with
+an editable install and the exact versions used for the recorded Windows run:
+
+```shell
+git rev-parse HEAD
+python -VV
+python -m pip install -e "./Linux_MacOs_Windows support[pdf]" "pypdf==7.0.1" "reportlab==5.1.0"
+python scripts/measure_pdf_resources.py
+python scripts/measure_pdf_resources.py --pages 1000 --chars-per-page 2048
+python scripts/measure_pdf_resources.py --object-graph-nodes 10000
+python scripts/measure_pdf_resources.py --compressed-stream-pages 10
+python scripts/measure_pdf_resources.py --image-count 16
+python scripts/compare_pdf_limits.py --pages 8 --chars-per-page 64
+python scripts/probe_pdf_constraints.py
+```
+
+The focused tests run the object-graph, compressed-stream, and image-heavy
+measurements in separate child processes; the direct commands above run in the
+calling process. Generated files are not persisted. Run the focused tests from
+the Python package directory so repository-relative resource paths match CI:
+
+```shell
+cd "Linux_MacOs_Windows support"
+python -m pytest tests/test_pdf_benchmark.py
+```
+
+For Node.js, `npm ci` installs the lockfile's pdf.js and PDFKit versions. From
+the repository root:
+
+```shell
+node --version
+npm --version
+npm --prefix "npm package" ci
+node --experimental-strip-types "npm package/scripts/measure-pdf-resources.ts"
+node --experimental-strip-types "npm package/scripts/measure-pdf-resources.ts" --pages 1000 --chars-per-page 2048
+```
+
+On Windows PowerShell installations that block `npm.ps1`, use `npm.cmd` for the
+`npm` commands above.
+
+For Android, use one fresh emulator or physical device per run, record the
+model, OS/API level, ABI, heap class and total RAM, and capture the benchmark
+log after the instrumentation test:
+
+```shell
+cd "mobile development support"
+./gradlew :android:connectedDebugAndroidTest --tests com.niktifin47.apiformatfix.PdfResourceBenchmarkInstrumentedTest
+adb logcat -d -s PdfResourceBenchmark:I
+```
+
+On Windows, use `.\gradlew.bat` and the SDK's `adb.exe` instead. The measured
+AVD name and device identity are evidence, not portable benchmark prerequisites.
+
+### Metric and caveat checklist
+
+Do not compare unlike measurements directly:
+
+| Platform | Wall-time region | Memory metric | Main exclusion/caveat |
+| --- | --- | --- | --- |
+| Python | Extraction or indicated resolver/conversion block | Traced Python heap plus Windows peak working set or Unix maximum RSS | Process RSS starts at process launch and includes generated sample setup; `tracemalloc` excludes native parser memory |
+| Node.js | PDF text extraction only | `process.resourceUsage().maxRSS` converted from KiB to bytes | Includes worker startup, generated PDF setup, and parsing; not a parser-only value |
+| Android | PDF conversion only | PSS sampled every 5 ms while converting | PSS is sampled, not an OS high-water mark; AVD results do not represent physical hardware |
+
+Use synthetic hashes as generator fingerprints, not as security guarantees.
+Changing Python, ReportLab, pypdf, Node.js, pdf.js, PDFKit, PDFBox Android, an
+AVD image, or generator code can change bytes, timings, and memory. Rerun the
+repeatability tests and update both the environment record and hash together.
+One successful run is an observation; repeat each sample enough to distinguish
+noise before proposing a limit or compatibility change.
+
+Record timeout and memory termination as distinct outcomes. A completed
+process, `ResourceLimitError`/`DocumentParseError`, parser crash, host timeout,
+OOM/container kill, and invalid benchmark configuration are not interchangeable.
+No result from these synthetic samples proves that arbitrary PDFs are safe.
+
 ### Selected PDF samples
 
 The repository currently has no checked-in PDF binaries. Use PDFs generated from
@@ -297,13 +379,16 @@ memory or CPU bound from `max_input_bytes`, `max_pdf_pages`, or `max_text_chars`
 use process/container controls from the timeout and memory-limit probe for
 hostile-input isolation.
 
-For genuinely hostile PDFs, execute the conversion in a disposable, offline container
-whose image already has a pinned package version and its PDF extra installed. The
-following Linux-shell example mounts only the input read-only and gives output a
-separate writable directory:
+For genuinely hostile PDFs, execute the conversion in a disposable, offline
+container whose image already has pinned package versions and its PDF extra
+installed. The following Linux-shell example starts a read-only, non-networked
+container, mounts input read-only, gives output a separate writable mount, caps
+CPU/memory/process count, and applies a host-side wall-clock deadline:
 
 ```shell
-docker run --rm --network=none --memory=256m --cpus=1 --pids-limit=64 --read-only \
+timeout 120s docker run --rm \
+  --network=none --cpus=1 --memory=256m --memory-swap=256m --pids-limit=64 \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --mount "type=bind,src=$PWD/input,dst=/input,readonly" \
   --mount "type=bind,src=$PWD/output,dst=/output" \
@@ -312,5 +397,11 @@ docker run --rm --network=none --memory=256m --cpus=1 --pids-limit=64 --read-onl
     --max-input-bytes 20000000 --max-pdf-pages 200 --max-text-chars 2000000
 ```
 
-Create the output directory before running the container. Apply a host-side timeout
-as well: container CPU and memory limits do not guarantee a maximum wall-clock time.
+Create the output directory before running the container and choose an image
+whose digest and parser versions are recorded. `max_input_bytes`,
+`max_pdf_pages`, and `max_text_chars` remain defense-in-depth checks; the
+container memory, CPU, PID, network, and filesystem controls are the actual
+isolation boundary. Run the container from an orchestrator that discards it and
+retains only sanitized logs/metadata. Record the exit status, including host
+timeout and OOM/container termination, rather than inspecting untrusted content
+in the long-lived service.
