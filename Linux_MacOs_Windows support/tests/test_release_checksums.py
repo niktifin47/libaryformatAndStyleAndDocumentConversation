@@ -1,5 +1,6 @@
 import hashlib
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,3 +70,26 @@ def test_verify_rejects_changed_bytes(tmp_path):
 
     with pytest.raises(RuntimeError, match="Checksum mismatch for artifact.zip"):
         checksums.verify(tmp_path)
+
+
+def test_parse_manifest_rejects_missing_or_empty_manifest(tmp_path):
+    with pytest.raises(FileNotFoundError, match="Checksum manifest not found"):
+        checksums.parse_manifest(tmp_path / "SHA256SUMS.txt")
+    manifest = tmp_path / "SHA256SUMS.txt"
+    manifest.write_text("\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="no asset entries"):
+        checksums.parse_manifest(manifest)
+
+
+def test_main_verifies_requested_download_directory(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["verify_release_checksums.py", str(tmp_path)],
+    )
+    monkeypatch.setattr(checksums, "verify", lambda directory: calls.append(directory))
+
+    checksums.main()
+
+    assert calls == [tmp_path]

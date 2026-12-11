@@ -223,6 +223,15 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: |
           mkdir -p reports .cache/ci-pip
+          for attempt in 1 2 3; do
+            if docker pull "$IMAGE"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
           docker run --rm \
             --volume "$PWD:/workspace" \
             --volume "$PWD/.cache/ci-pip:/pip-cache" \

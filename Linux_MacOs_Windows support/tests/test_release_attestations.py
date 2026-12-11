@@ -1,5 +1,6 @@
 import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -91,3 +92,36 @@ def test_run_verification_reports_explicit_artifact_failure(tmp_path, monkeypatc
 
     with pytest.raises(RuntimeError, match=r"(?s)artifact\.whl.*no valid attestations"):
         attestations.run_verification(["gh"], artifact)
+
+
+def test_run_verification_reports_missing_github_cli(monkeypatch, tmp_path):
+    def run(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    with pytest.raises(RuntimeError, match="GitHub CLI 'gh' is required"):
+        attestations.run_verification(["gh"], tmp_path / "artifact.whl")
+
+
+def test_main_passes_cli_inputs_to_verifier(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "verify_release_attestations.py",
+            str(tmp_path),
+            "--version",
+            "1.2.3",
+            "--tag",
+            "v1.2.3",
+            "--repo",
+            "owner/repository",
+        ],
+    )
+    monkeypatch.setattr(attestations, "verify", lambda *args: calls.append(args))
+
+    attestations.main()
+
+    assert calls == [(tmp_path, "1.2.3", "v1.2.3", "owner/repository")]

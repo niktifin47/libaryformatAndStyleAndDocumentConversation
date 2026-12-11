@@ -1,6 +1,7 @@
 import importlib.util
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -53,3 +54,57 @@ def test_venv_paths_match_the_current_platform(tmp_path):
 
     assert python.parent.name == scripts
     assert cli.parent == python.parent
+
+
+def test_run_reports_failed_child_process(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        installations.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=7, stdout="", stderr="install failed"),
+    )
+
+    with pytest.raises(RuntimeError, match=r"(?s)Command failed \(7\).*install failed"):
+        installations.run(["python", "-m", "pip"], cwd=tmp_path, environment={})
+
+
+def test_verify_artifact_uses_isolated_install_and_checks_consumers(tmp_path, monkeypatch):
+    artifact = tmp_path / "lfsdc-1.2.3-py3-none-any.whl"
+    artifact.touch()
+    responses = iter([
+        SimpleNamespace(stdout="", stderr=""),
+        SimpleNamespace(stdout="", stderr=""),
+        SimpleNamespace(stdout="1.2.3\n", stderr=""),
+        SimpleNamespace(stdout="api-format-fix 1.2.3\n", stderr=""),
+    ])
+    commands = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return next(responses)
+
+    monkeypatch.setattr(installations, "run", run)
+
+    installations.verify_artifact(artifact, "1.2.3", tmp_path / "workspace")
+
+    assert "venv" in commands[0]
+    assert commands[1][2:4] == ["pip", "install"]
+    assert "-c" in commands[2]
+    assert commands[3][-1] == "--version"
+
+
+def test_verify_checks_both_distribution_formats(tmp_path, monkeypatch):
+    (tmp_path / "lfsdc-1.2.3-py3-none-any.whl").touch()
+    (tmp_path / "lfsdc-1.2.3.tar.gz").touch()
+    artifacts = []
+    monkeypatch.setattr(
+        installations,
+        "verify_artifact",
+        lambda artifact, version, workspace: artifacts.append((artifact.name, version)),
+    )
+
+    installations.verify(tmp_path, "1.2.3")
+
+    assert artifacts == [
+        ("lfsdc-1.2.3-py3-none-any.whl", "1.2.3"),
+        ("lfsdc-1.2.3.tar.gz", "1.2.3"),
+    ]

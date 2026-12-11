@@ -461,3 +461,19 @@ def test_release_attestation_permission_is_scoped_to_publish(release_workflow):
             }
         else:
             assert permissions == {"contents": "read"}, name
+
+
+def test_linux_distribution_job_retries_transient_image_pull_failures():
+    workflow = yaml.safe_load(
+        (SCRIPT.parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
+    script = next(
+        step["run"]
+        for step in workflow["jobs"]["linux-distros"]["steps"]
+        if step.get("name") == "Test in Linux distribution container"
+    )
+
+    assert 'for attempt in 1 2 3; do' in script
+    assert 'if docker pull "$IMAGE"; then' in script
+    assert script.index('docker pull "$IMAGE"') < script.index("docker run --rm")
+    assert 'sleep "$((attempt * 10))"' in script
