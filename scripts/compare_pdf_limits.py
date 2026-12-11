@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import tracemalloc
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +18,10 @@ SCRIPT = Path(__file__).resolve()
 
 
 def measure_worker(page_count: int, chars_per_page: int, scenario: str, limit: int | None) -> dict[str, Any]:
-    import pypdf
-    from pypdf._page import PageObject
-
     from api_format_fix import ResourceLimitError, ResourceLimits, format_content
+
+    pypdf = import_module("pypdf")
+    PageObject = import_module("pypdf._page").PageObject
 
     data = synthetic_pdf(page_count, chars_per_page)
     original_reader = pypdf.PdfReader
