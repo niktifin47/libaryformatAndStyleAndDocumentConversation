@@ -4,14 +4,16 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  ApiFormatFixError,
   COLOR_SCHEMES,
   FONT_FAMILIES,
+  DocumentParseError,
   InvalidOptionError,
+  MissingDependencyError,
   ResourceLimitError,
   SUPPORTED_INPUT_FORMATS,
   SUPPORTED_OUTPUT_FORMATS,
   UnsupportedFormatError,
-  DocumentParseError,
   formatContent,
   formatFile,
   getFormatCapabilities,
@@ -24,6 +26,20 @@ import {
 import { collectWarnings, withTempDir } from "./helpers.ts";
 
 const sorted = (values: ReadonlySet<string>): string[] => [...values].sort();
+
+test("public library errors share one base and retain error names", () => {
+  const errors = [
+    new DocumentParseError("parse"),
+    new InvalidOptionError("option"),
+    new MissingDependencyError("missing", "example"),
+    new ResourceLimitError("limit"),
+    new UnsupportedFormatError("format"),
+  ];
+  for (const error of errors) {
+    assert.ok(error instanceof ApiFormatFixError);
+    assert.equal(error.name, error.constructor.name);
+  }
+});
 
 test("format capabilities describe supported operations and optional packages", () => {
   const capabilities = getFormatCapabilities();
@@ -190,15 +206,24 @@ test("resource limits count UTF-8 bytes, code points, and cover file inputs", as
 });
 
 test("invalid resource limit values are rejected", async () => {
-  for (const limit of [0, -1, 1.5, Number.NaN, "5" as unknown as number]) {
-    await assert.rejects(
-      formatContent("x", ".md", ".md", { resourceLimits: { maxTextChars: limit } }),
-      InvalidOptionError,
+  const fields = [
+    "maxInputBytes",
+    "maxPdfPages",
+    "maxTextChars",
+    "maxDecompressedBytes",
+    "maxTotalDecompressedBytes",
+  ] as const;
+  for (const field of fields) {
+    assert.equal(
+      await formatContent("x", ".md", ".md", { resourceLimits: { [field]: 1 } }),
+      "x\n",
     );
-    await assert.rejects(
-      formatContent("x", ".md", ".md", { resourceLimits: { maxTotalDecompressedBytes: limit } }),
-      InvalidOptionError,
-    );
+    for (const limit of [0, -1, 1.5, Number.NaN, "5" as unknown as number]) {
+      await assert.rejects(
+        formatContent("x", ".md", ".md", { resourceLimits: { [field]: limit } }),
+        InvalidOptionError,
+      );
+    }
   }
 });
 

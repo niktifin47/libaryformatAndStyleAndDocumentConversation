@@ -1,4 +1,5 @@
 import builtins
+import inspect
 import json
 import os
 import random
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import api_format_fix
 from api_format_fix import (
     COLOR_SCHEMES,
     FONT_FAMILIES,
@@ -66,6 +68,77 @@ def test_format_capabilities_describe_supported_operations_and_extras():
     assert capabilities[".odt"].read_extra == "odt"
     with pytest.raises(TypeError):
         capabilities[".custom"] = FormatCapability(".custom", can_read=True, can_write=True)
+
+
+def test_public_exports_and_signature_parameters_are_stable():
+    assert set(api_format_fix.__all__) == {
+        "COLOR_SCHEMES",
+        "FONT_FAMILIES",
+        "PRESETS",
+        "SUPPORTED_INPUT_FORMATS",
+        "SUPPORTED_OUTPUT_FORMATS",
+        "ApiFormatFixError",
+        "ColorScheme",
+        "Document",
+        "DocumentBlock",
+        "DocumentParseError",
+        "FormatCapability",
+        "HiddenCharacterFinding",
+        "InvalidOptionError",
+        "MissingDependencyError",
+        "OklchColor",
+        "OklchPalette",
+        "ResourceLimitError",
+        "ResourceLimits",
+        "Template",
+        "UnsupportedFormatError",
+        "__version__",
+        "format_content",
+        "format_file",
+        "get_format_capabilities",
+        "inspect_document",
+        "inspect_file",
+        "parse_html",
+        "parse_markdown",
+        "parse_rst",
+        "parse_tex",
+        "remove_suspicious_characters",
+        "render_document",
+    }
+    expected_parameters = {
+        "format_content": [
+            "input_data",
+            "input_format",
+            "output_format",
+            "preset",
+            "color_scheme",
+            "font_family",
+            "remove_hidden_characters",
+            "resource_limits",
+        ],
+        "format_file": [
+            "input_path",
+            "output_path",
+            "preset",
+            "color_scheme",
+            "font_family",
+            "remove_hidden_characters",
+            "resource_limits",
+            "input_format",
+            "output_format",
+        ],
+        "get_format_capabilities": [],
+        "inspect_file": ["path", "resource_limits", "input_format"],
+        "render_document": [
+            "document",
+            "output_format",
+            "preset",
+            "color_scheme",
+            "font_family",
+        ],
+    }
+    for name, parameters in expected_parameters.items():
+        assert list(inspect.signature(getattr(api_format_fix, name)).parameters) == parameters
 
 
 def test_shared_capabilities_match_cross_platform_contract():
@@ -535,6 +608,7 @@ def test_xml_nesting_limit_applies_to_docx_and_odt(suffix: str):
 
 def test_resource_limits_validate_with_shared_names_and_messages():
     for field in _cross_platform_contract()["resourceLimits"]:
+        ResourceLimits(**{field["pythonName"]: 1})
         with pytest.raises(
             InvalidOptionError,
             match=field["pythonName"],
