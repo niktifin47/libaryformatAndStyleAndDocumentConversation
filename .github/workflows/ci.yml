@@ -361,6 +361,8 @@ jobs:
         run: |
           npm run build 2>&1 | tee reports/build.log
           npm pack --dry-run 2>&1 | tee reports/pack.log
+      - name: Verify packed package in a clean consumer
+        run: npm run test:packed
       - name: Type-check and run public API example
         run: |
           npm exec -- tsc -p examples/tsconfig.json

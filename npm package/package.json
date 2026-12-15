@@ -54,6 +54,7 @@
     "build": "npm run clean && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/**/*.test.ts\"",
+    "test:packed": "node scripts/verify-packed-package.mjs",
     "coverage": "c8 --all --include \"src/**/*.ts\" --reports-dir reports/coverage --reporter text --reporter json-summary npm test",
     "prepack": "npm run build"
   },

@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -585,6 +586,139 @@ def test_shared_fixture_and_gate_changes_trigger_all_platform_checks():
         for name, entries in filters.items():
             patterns = re.findall(r"^\s+- '([^']+)'$", entries, re.MULTILINE)
             assert any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns), (name, path)
+
+
+@pytest.mark.parametrize(
+    ("changes", "results", "should_pass"),
+    [
+        pytest.param(
+            {"PYTHON_CHANGED": "false", "MOBILE_CHANGED": "false", "NPM_CHANGED": "false"},
+            {},
+            True,
+            id="all-unaffected-platforms-skip",
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "true", "MOBILE_CHANGED": "true", "NPM_CHANGED": "true"},
+            {
+                "QUALITY_RESULT": "success",
+                "TEST_RESULT": "success",
+                "MACOS_RESULT": "success",
+                "DISTRO_RESULT": "success",
+                "ANDROID_RESULT": "success",
+                "NPM_RESULT": "success",
+                "PYTHON_COVERAGE_RESULT": "success",
+                "NODE_COVERAGE_RESULT": "success",
+            },
+            True,
+            id="all-affected-platforms-succeed",
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "true", "MOBILE_CHANGED": "false", "NPM_CHANGED": "true"},
+            {
+                "QUALITY_RESULT": "success",
+                "TEST_RESULT": "success",
+                "MACOS_RESULT": "success",
+                "DISTRO_RESULT": "success",
+                "NPM_RESULT": "success",
+                "PYTHON_COVERAGE_RESULT": "success",
+                "NODE_COVERAGE_RESULT": "success",
+            },
+            True,
+            id="mixed-affected-and-skipped-platforms",
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "true", "MOBILE_CHANGED": "false", "NPM_CHANGED": "false"},
+            {"TEST_RESULT": "skipped"},
+            False,
+            id="affected-platform-cannot-skip",
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "false", "MOBILE_CHANGED": "false", "NPM_CHANGED": "false"},
+            {"ANDROID_RESULT": "success"},
+            False,
+            id="unaffected-platform-must-skip",
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "true", "MOBILE_CHANGED": "false", "NPM_CHANGED": "false"},
+            {"QUALITY_RESULT": "failure"},
+            False,
+            id="affected-platform-failure",
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "false", "MOBILE_CHANGED": "false", "NPM_CHANGED": "false"},
+            {"CHANGES_RESULT": "failure"},
+            False,
+            id="change-detection-failure",
+        ),
+        pytest.param(
+            {"PYTHON_CHANGED": "unknown", "MOBILE_CHANGED": "false", "NPM_CHANGED": "false"},
+            {},
+            False,
+            id="invalid-change-detection-output",
+        ),
+    ],
+)
+def test_ci_status_requires_affected_jobs_to_succeed_and_unaffected_jobs_to_skip(
+    tmp_path, changes, results, should_pass
+):
+    bash = shutil.which("bash")
+    if bash is None and os.name == "nt":
+        git = shutil.which("git")
+        if git is not None:
+            git_bash = Path(git).resolve().parents[1] / "bin" / "bash.exe"
+            if git_bash.is_file():
+                bash = str(git_bash)
+    if bash is None:
+        pytest.skip("Bash is required to exercise the CI status script.")
+
+    workflow = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    job = workflow["jobs"]["ci-status"]
+    assert job["name"] == "CI"
+    assert job["if"] == "${{ always() }}"
+    assert {
+        "changes",
+        "quality",
+        "test",
+        "test-macos",
+        "linux-distros",
+        "android",
+        "npm",
+        "coverage-python",
+        "coverage-node",
+    }.issubset(job["needs"])
+
+    env = os.environ.copy()
+    env.update(
+        {
+            "CHANGES_RESULT": "success",
+            "PYTHON_CHANGED": "false",
+            "MOBILE_CHANGED": "false",
+            "NPM_CHANGED": "false",
+            "QUALITY_RESULT": "skipped",
+            "TEST_RESULT": "skipped",
+            "MACOS_RESULT": "skipped",
+            "DISTRO_RESULT": "skipped",
+            "ANDROID_RESULT": "skipped",
+            "NPM_RESULT": "skipped",
+            "PYTHON_COVERAGE_RESULT": "skipped",
+            "NODE_COVERAGE_RESULT": "skipped",
+            "GITHUB_STEP_SUMMARY": (tmp_path / "summary.md").as_posix(),
+        }
+    )
+    env.update(changes)
+    env.update(results)
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-e", "-c", job["steps"][0]["run"]],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+    assert (result.returncode == 0) is should_pass, result.stderr
 
 
 @pytest.mark.parametrize(

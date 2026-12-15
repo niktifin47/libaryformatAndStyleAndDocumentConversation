@@ -5,8 +5,15 @@
 3. Add focused tests for behavior changes and update the README for user-facing options.
 4. In `Linux_MacOs_Windows support`, run `python -m ruff check .`, `python -m pytest`, and `python -m build`.
 5. In `mobile development support`, run `.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Windows or `bash ./gradlew :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Linux/macOS.
-6. When changing the TypeScript package, run `npm ci`, `npm run typecheck`, `npm test`, and `npm run build` in `npm package`.
-7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. Changes to shared CI configuration run all checks. CodeQL runs affected languages on changes and all languages weekly. For PRs without platform changes, Python CodeQL still runs to supply the separately required GitHub code-scanning check.
+6. When changing the TypeScript package, run `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:packed` in `npm package`.
+7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. The always-run summary passes only when affected platform jobs succeed and unaffected platform jobs are skipped; unexpected statuses fail the summary. Changes to shared CI configuration run all checks. CodeQL runs affected languages on changes and all languages weekly. For PRs without platform changes, Python CodeQL still runs to supply the separately required GitHub code-scanning check.
+
+## Test fixtures
+
+- Put data shared by multiple platform suites in the repository-root `test-fixtures/`; keep platform-specific generators and samples with their test suite.
+- Prefer small, synthetic inputs authored in the repository. Never add private user documents. For externally sourced samples, record the source and a license or terms that explicitly permit redistribution; public availability alone is not permission to commit a copy.
+- Generate binary samples at test time when practical. Fix random seeds and time-dependent metadata, and add a focused repeatability check when byte-for-byte output matters. Record generator/runtime versions when they affect the output.
+- Keep shared fixtures covered by the applicable platform tests. CI routes changes under the repository-root fixture directory to Python, Android, and npm checks; the platform-change regression test verifies this routing. For PDF benchmark sample generation, fixed seeds, hashes, and measurement provenance, follow the [PDF reproducibility contract](docs/SECURITY.md#reproducibility-contract).
 
 The npm coverage-tool chain previously resolved vulnerable `glob@7.2.3`
 through `c8` and `test-exclude` (GHSA-c6wh-w8c3-cv3g, affecting `glob` through
@@ -427,6 +434,44 @@ timeouts, retain instrumentation reports and device logs, and agree a runtime
 and reliability budget with the owner. No emulator workflow is proposed or
 enabled by this evaluation.
 
+### Local repeated emulator sample (2026-12-15)
+
+A local Windows 11 Pro host (build 26300, Ryzen 7 7800X3D, 16 logical
+processors, 31.1 GB RAM) used JDK 17.0.12, emulator 37.3.10, and the
+`Medium_Phone_API_37.0` Google Play x86_64 image. The AVD was configured with
+8 virtual CPUs and 2048 MB RAM; `emulator -accel-check` reported WHPX usable.
+It was started read-only with snapshots disabled, without wiping AVD data.
+Boot time was measured until `sys.boot_completed` became `1`, with a
+180-second timeout.
+
+Three cold boots took 20.5, 20.6, and 20.6 seconds. After the third boot,
+`:android:connectedDebugAndroidTest --max-workers=2 --console=plain` passed
+three times on the same emulator; command wall times were 39.5, 21.0, and
+23.2 seconds. The final instrumentation report recorded four tests with no
+failures, errors, or skips; the test-suite time was 16.097 seconds. The first
+command includes more setup than the warm reruns, so these wall times are not
+pure test-method durations.
+
+This is a repeated local Windows/API 37 sample, not a hosted-runner
+measurement or a flake-rate estimate. The ten-run local sample below adds
+repeatability evidence on this host but does not change the decision to defer
+emulator CI.
+
+### Local emulator repeatability sample (2026-12-15)
+
+Using the same read-only API 37 AVD after one cold boot, ran
+`:android:connectedDebugAndroidTest --max-workers=2 --console=plain` ten
+consecutive times. All ten invocations succeeded; each generated report
+recorded four tests with zero failures, errors, or skips. Gradle command wall
+times in seconds were 32.1, 31.1, 20.3, 21.7, 22.2, 23.8, 20.7, 21.5, 23.5,
+and 21.1 (median 21.95, range 20.3–32.1). These include Gradle and device
+setup, not only test-method execution.
+
+Ten consecutive runs on one host and one boot do not estimate hosted-runner
+flake rates or cover cold-start failures across fresh devices. Keep emulator
+CI deferred; a proposal still needs repeated runs on a pinned hosted runner,
+failure artifacts, and an agreed runtime budget.
+
 ## Coverage checks
 
 The shared `test-fixtures/oklch.json` vectors trigger all three platform checks.
@@ -461,6 +506,8 @@ cd "..\mobile development support"
 .\gradlew.bat :android:createDebugUnitTestCoverageReport
 python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml
 ```
+
+Python's `[tool.coverage.run].patch = ["subprocess"]` collects child-process execution. Keep coverage installed in the active interpreter or virtual environment through the development extra; installing it only into a `--target` directory will not instrument subprocesses. After `coverage json`, verify the report includes child-run files. For example, `tests/test_pdf_benchmark.py::test_oversized_pdf_page_count_is_rejected_in_isolated_process` should add executed lines from `scripts/measure_pdf_resources.py`.
 
 The Android command requires JDK 17 and Android SDK 35. CI retains its existing
 OS/version matrix and uploads coverage and test diagnostics on failure.
@@ -501,10 +548,29 @@ OS/version matrix and uploads coverage and test diagnostics on failure.
 - To reproduce a Python failure, use the same OS, Python version, and dependency
   versions from `environment.txt`, then run
   `python -m pytest "tests/test_file.py::test_name"` with the reported test node ID.
-  For Android, add `--continue --stacktrace --console=plain` to the Gradle command
-  above. Independent tasks continue after failures to collect more evidence, but
-  the build still fails. Future Android unit tests inherit full
-  exception/cause/stack-trace logging.
+- For Node.js failures, download the matching `npm-node-<version>-reports`
+  artifact and use its Node/npm versions and `npm ls --all` output. From
+  `npm package`, run `npm ci`; for a focused test, use
+  `node --test --test-name-pattern="pattern" test/file.test.ts`. For failures in
+  other checks, rerun `npm run typecheck`, `npm run build`, or `npm run test:packed`
+  as appropriate.
+- For Android unit-test failures, use JDK 17 and Android SDK 35. From
+  `mobile development support`, rerun the reported class/method, for example
+  `.\gradlew.bat :android:testDebugUnitTest --tests "package.Class.testName" --continue --stacktrace --console=plain`.
+  On Linux/macOS, use `bash ./gradlew` with the same task and options. For
+  instrumentation failures, use the same AVD/API and
+  `:android:connectedDebugAndroidTest`; that device check is not part of CI.
+- For `linux-distros` failures, download the matching `linux-<matrix-name>-reports`
+  artifact, inspect `environment.txt` and `container.log`, and rerun the exact
+  image from the failing matrix entry with the `docker run` setup in
+  `.github/workflows/ci.yml`. Do not substitute the host Python environment.
+  Tags such as `fedora:latest` and `archlinux:latest` can move, so a later pull
+  may not reproduce the original image.
+- Independent tasks continue after failures to collect more evidence, but the
+  build still fails. If a local rerun passes, keep the original CI artifacts
+  and compare the recorded environments rather than treating the failure as
+  disproved. Future Android unit tests inherit full exception/cause/stack-trace
+  logging.
 
 Tagged releases attach Python distributions, a Windows CLI ZIP, SBOMs, checksums,
 and generated Winget manifests. Winget publication requires submitting the
@@ -652,6 +718,7 @@ on a clean, reviewed checkout with passing CI:
    npm run typecheck
    npm test
    npm run build
+   npm run test:packed
    npm pack --dry-run --json
    ```
 
