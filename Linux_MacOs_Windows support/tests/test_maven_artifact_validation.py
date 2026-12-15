@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 from runpy import run_path
@@ -175,6 +176,43 @@ def test_prepare_rejects_missing_dokka_index(
         artifact_contract["prepare"](maven_build, tmp_path / "release", "0.1", "a" * 40)
 
 
+def test_maven_artifact_cli_prepares_validates_and_rejects_bad_identity(
+    artifact_contract, maven_build, tmp_path, monkeypatch, capsys,
+):
+    output = tmp_path / "release"
+    commit = "f" * 40
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "validate_maven_artifacts.py",
+            "--android-build-dir", str(maven_build),
+            "--output-dir", str(output),
+            "--version", "0.1",
+            "--commit", commit,
+        ],
+    )
+    assert artifact_contract["main"]() == 0
+    assert "Prepared Maven release manifest" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "validate_maven_artifacts.py",
+            "--output-dir", str(output),
+            "--version", "0.1",
+            "--commit", commit,
+        ],
+    )
+    assert artifact_contract["main"]() == 0
+    assert "match the approved release manifest" in capsys.readouterr().out
+
+    sys.argv[sys.argv.index(commit)] = "main"
+    assert artifact_contract["main"]() == 1
+    assert "does not match the approved identity" in capsys.readouterr().err
+
+
 def fake_gpg(monkeypatch, *, fail_operation=None):
     fingerprint = "A" * 40
     inputs = []
@@ -286,6 +324,31 @@ def test_signature_verification_rejects_expired_revoked_or_untrusted_keys(
         signing_contract["verify_signature_status"](status, "A" * 40)
 
 
+def test_signing_cli_reports_verified_artifacts(
+    signing_contract, artifact_contract, maven_build, tmp_path, monkeypatch, capsys,
+):
+    release_dir = tmp_path / "release"
+    commit = "a" * 40
+    artifact_contract["prepare"](maven_build, release_dir, "0.1", commit)
+    monkeypatch.setenv("ORG_GRADLE_PROJECT_signingInMemoryKey", "private-key-sentinel")
+    monkeypatch.setenv("ORG_GRADLE_PROJECT_signingInMemoryKeyPassword", "passphrase-sentinel")
+    monkeypatch.setenv("MAVEN_PUBLIC_KEYSERVER", "hkps://keys.example.test")
+    fake_gpg(monkeypatch)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "sign_maven_artifacts.py",
+            "--release-dir", str(release_dir),
+            "--version", "0.1",
+            "--commit", commit,
+        ],
+    )
+
+    assert signing_contract["main"]() == 0
+    assert "Maven artifacts signed and verified." in capsys.readouterr().out
+
+
 @pytest.fixture
 def signed_release(
     signing_contract, artifact_contract, maven_build, tmp_path, monkeypatch,
@@ -325,6 +388,33 @@ def test_maven_bundle_dry_run_is_local_only(publisher_contract, signed_release, 
     assert result["availabilityState"] == "NOT_PUBLISHED"
     assert result["deploymentId"] is None
     assert "private-key-sentinel" not in state_file.read_text(encoding="utf-8")
+
+
+def test_maven_publisher_cli_defaults_to_local_preparation(
+    publisher_contract, signed_release, tmp_path, monkeypatch, capsys,
+):
+    release_dir, commit = signed_release
+    state_file = tmp_path / "dry-run-state.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "publish_maven_bundle.py",
+            "--release-dir", str(release_dir),
+            "--version", "0.1",
+            "--commit", commit,
+            "--deployment-name", "LFASADC-android-0.1",
+            "--state-file", str(state_file),
+            "--poll-interval", "0",
+            "--timeout", "2",
+        ],
+    )
+
+    assert publisher_contract["main"]() == 0
+    assert "NOT_PUBLISHED" in capsys.readouterr().out
+    assert json.loads(state_file.read_text(encoding="utf-8"))["availabilityState"] == (
+        "NOT_PUBLISHED"
+    )
 
 
 def test_central_release_persists_id_verifies_upload_and_waits_for_availability(

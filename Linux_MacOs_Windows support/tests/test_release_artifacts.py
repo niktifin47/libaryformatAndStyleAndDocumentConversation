@@ -1,5 +1,6 @@
 import hashlib
 import io
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -125,3 +126,63 @@ def test_release_artifact_validator_rejects_mismatched_metadata_or_inventory(
             commit="f" * 40,
             output=tmp_path / "bad-inventory.json",
         )
+
+
+def test_release_artifact_cli_reports_validation_result(
+    release_artifact_contract, release_assets, tmp_path, monkeypatch, capsys,
+):
+    python_dir, windows_dir, python_sboms, windows_sboms = release_assets
+    monkeypatch.setitem(
+        release_artifact_contract["create_manifest"].__globals__,
+        "verify_sbom",
+        lambda *args, **kwargs: None,
+    )
+    arguments = [
+        "check_release_artifacts.py",
+        "--python-dir", str(python_dir),
+        "--windows-dir", str(windows_dir),
+        "--python-sbom-dir", str(python_sboms),
+        "--windows-sbom-dir", str(windows_sboms),
+        "--version", "0.3.0",
+        "--commit", "a" * 40,
+        "--output", str(tmp_path / "release-manifest.json"),
+    ]
+    monkeypatch.setattr(sys, "argv", arguments)
+    assert release_artifact_contract["main"]() == 0
+    assert "Verified 2 Python artifacts" in capsys.readouterr().out
+
+    arguments[arguments.index("0.3.0")] = "0.3.0-SNAPSHOT"
+    assert release_artifact_contract["main"]() == 1
+    assert "stable X.Y.Z" in capsys.readouterr().err
+
+
+def test_release_artifact_cli_reports_success_and_invalid_version(
+    release_artifact_contract, release_assets, tmp_path, monkeypatch, capsys,
+):
+    python_dir, windows_dir, python_sboms, windows_sboms = release_assets
+    monkeypatch.setitem(
+        release_artifact_contract["create_manifest"].__globals__,
+        "verify_sbom",
+        lambda *args, **kwargs: None,
+    )
+    output = tmp_path / "release-manifest.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check_release_artifacts.py",
+            "--python-dir", str(python_dir),
+            "--windows-dir", str(windows_dir),
+            "--python-sbom-dir", str(python_sboms),
+            "--windows-sbom-dir", str(windows_sboms),
+            "--version", "0.3.0",
+            "--commit", "a" * 40,
+            "--output", str(output),
+        ],
+    )
+    assert release_artifact_contract["main"]() == 0
+    assert "Verified 2 Python artifacts" in capsys.readouterr().out
+
+    sys.argv[sys.argv.index("0.3.0")] = "0.3.0-rc.1"
+    assert release_artifact_contract["main"]() == 1
+    assert "stable X.Y.Z" in capsys.readouterr().err

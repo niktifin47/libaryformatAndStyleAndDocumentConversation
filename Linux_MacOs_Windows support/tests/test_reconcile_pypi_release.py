@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import sys
 from pathlib import Path
 from runpy import run_path
 from urllib.error import HTTPError, URLError
@@ -190,3 +191,41 @@ def test_pypi_state_ledger_preserves_unknown_attempt_and_verified_readback(
         "UPLOAD_OUTCOME_UNKNOWN",
         "PUBLISHED_VERIFIED",
     ]
+
+
+def test_pypi_cli_marks_an_upload_attempt_before_publication(
+    pypi_contract, pypi_assets, tmp_path, monkeypatch, capsys,
+):
+    manifest, directory, version, commit, _ = pypi_assets
+    state_file = tmp_path / "attempt-state.json"
+    monkeypatch.setattr(
+        pypi_contract["argparse"].ArgumentParser,
+        "parse_args",
+        lambda self: type(
+            "Args",
+            (),
+            {
+                "manifest": manifest,
+                "python_dir": directory,
+                "version": version,
+                "commit": commit,
+                "github_output": None,
+                "state_file": state_file,
+                "mark_upload_started": True,
+            },
+        )(),
+    )
+    monkeypatch.setattr(sys, "argv", ["reconcile_pypi_release.py"])
+
+    def unexpected_request(request, timeout):
+        raise AssertionError(f"Unexpected registry request: {request.full_url}")
+
+    monkeypatch.setitem(
+        pypi_contract["reconcile"].__globals__,
+        "urlopen",
+        unexpected_request,
+    )
+    assert pypi_contract["main"]() == 0
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    assert state["state"] == "UPLOAD_OUTCOME_UNKNOWN"
+    assert "read-back is required" in capsys.readouterr().out

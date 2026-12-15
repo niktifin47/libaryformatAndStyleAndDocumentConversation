@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 from pathlib import Path
 from runpy import run_path
 from urllib.error import HTTPError, URLError
@@ -143,6 +144,48 @@ def test_release_gate_validates_api_response_and_fails_closed(release_checks, mo
     monkeypatch.setitem(release_checks["fetch_check_runs"].__globals__, "urlopen", unavailable)
     with pytest.raises(ValueError, match="check lookup failed"):
         release_checks["check"]("owner/repo", sha, "test-token", api_url)
+
+
+def test_release_check_cli_uses_exact_sha_and_reports_missing_token(
+    release_checks, monkeypatch, capsys,
+):
+    sha = "a" * 40
+    api_url = "https://api.example.test"
+    endpoint = f"{api_url}/repos/owner/repo/commits/{sha}/check-runs?per_page=100"
+    payload = {
+        "total_count": len(release_checks["REQUIRED_CHECKS"]),
+        "check_runs": [
+            check_run(name, sha)
+            for name in release_checks["REQUIRED_CHECKS"]
+        ],
+    }
+
+    class Response(io.BytesIO):
+        status = 200
+
+        def __init__(self):
+            super().__init__(json.dumps(payload).encode())
+            self.url = endpoint
+
+        def geturl(self):
+            return self.url
+
+    monkeypatch.setitem(
+        release_checks["fetch_check_runs"].__globals__,
+        "urlopen",
+        lambda request, timeout: Response(),
+    )
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_TOKEN", "test-token")
+    monkeypatch.setenv("GITHUB_API_URL", api_url)
+    monkeypatch.setenv("APPROVED_COMMIT", sha)
+    monkeypatch.setattr(sys, "argv", ["check_release_checks.py"])
+    assert release_checks["main"]() == 0
+    assert "exact approved commit" in capsys.readouterr().out
+
+    monkeypatch.delenv("GITHUB_TOKEN")
+    assert release_checks["main"]() == 1
+    assert "GitHub token" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,5 @@
 import subprocess
+import sys
 from pathlib import Path
 from runpy import run_path
 
@@ -61,8 +62,57 @@ def test_release_tag_rejects_moved_remote_tag(tmp_path, release_tag_contract):
         release_tag_contract["check"](checkout, commit, "v1.2.3")
 
 
+def test_release_tag_rejects_tag_at_different_commit(
+    release_tag_contract, tmp_path, monkeypatch,
+):
+    checkout, _, commit = create_remote_release(tmp_path)
+    original_run = subprocess.run
+
+    def report_mismatched_target(command, *args, **kwargs):
+        if "rev-parse" in command:
+            return subprocess.CompletedProcess(command, 0, stdout="b" * 40, stderr="")
+        return original_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", report_mismatched_target)
+    with pytest.raises(ValueError, match="no longer points"):
+        release_tag_contract["check"](checkout, commit, "v1.2.3")
+
+
 def test_release_tag_rejects_branch_names_and_non_python_tags(release_tag_contract, tmp_path):
     with pytest.raises(ValueError, match="full 40-character SHA"):
         release_tag_contract["check"](tmp_path, "main", "v1.2.3")
     with pytest.raises(ValueError, match="stable X.Y.Z"):
         release_tag_contract["check"](tmp_path, "a" * 40, "release")
+
+
+def test_release_tag_surfaces_git_execution_errors(
+    release_tag_contract, tmp_path, monkeypatch,
+):
+    def missing_git(*args, **kwargs):
+        raise FileNotFoundError("git unavailable")
+
+    monkeypatch.setattr(subprocess, "run", missing_git)
+    with pytest.raises(ValueError, match="Git fetch failed"):
+        release_tag_contract["git"](tmp_path, "fetch", "origin")
+
+
+def test_release_tag_cli_verifies_and_reports_invalid_tag(
+    release_tag_contract, tmp_path, monkeypatch, capsys,
+):
+    checkout, _, commit = create_remote_release(tmp_path)
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["check_release_tag.py", "--commit", commit, "--tag", "v1.2.3"],
+    )
+    assert release_tag_contract["main"]() == 0
+    assert "still points to the approved commit" in capsys.readouterr().out
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["check_release_tag.py", "--commit", commit, "--tag", "release"],
+    )
+    assert release_tag_contract["main"]() == 1
+    assert "stable X.Y.Z" in capsys.readouterr().err
