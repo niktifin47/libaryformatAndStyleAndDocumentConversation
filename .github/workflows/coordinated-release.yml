@@ -38,6 +38,14 @@ on:
         description: Existing Central deployment ID when resuming an earlier attempt
         required: false
         type: string
+      resume_run_id:
+        description: Workflow run containing the exact artifacts and prior attempt state
+        required: false
+        type: string
+      resume_run_attempt:
+        description: Attempt number containing the exact artifacts and prior state
+        required: false
+        type: string
       publish_approved:
         description: Explicitly authorize this exact Maven and PyPI publication
         required: true
@@ -49,11 +57,15 @@ permissions:
   checks: read
 
 concurrency:
-  group: coordinated-release-${{ inputs.approved_commit }}-${{ inputs.python_version }}-${{ inputs.maven_version }}
+  group: coordinated-release-publish
   cancel-in-progress: false
 
 jobs:
   preflight:
+    outputs:
+      source_run_id: ${{ steps.recovery.outputs.source_run_id }}
+      source_run_attempt: ${{ steps.recovery.outputs.source_run_attempt }}
+      use_prior_artifacts: ${{ steps.recovery.outputs.use_prior_artifacts }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,11 +75,46 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Resolve prior release attempt
+        id: recovery
+        env:
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          RESUME_RUN_ATTEMPT: ${{ inputs.resume_run_attempt }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          CURRENT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          RESUME_PYPI: ${{ inputs.resume_pypi }}
+          CENTRAL_DEPLOYMENT_ID: ${{ inputs.central_deployment_id }}
+        run: |
+          if [ -n "$RESUME_RUN_ID" ]; then
+            if ! [[ "$RESUME_RUN_ID" =~ ^[1-9][0-9]*$ ]] ||
+              ! [[ "$RESUME_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::A resume run ID and positive attempt number are both required."
+              exit 1
+            fi
+            SOURCE_RUN_ID="$RESUME_RUN_ID"
+            SOURCE_RUN_ATTEMPT="$RESUME_RUN_ATTEMPT"
+            USE_PRIOR_ARTIFACTS=true
+          elif [ "$CURRENT_RUN_ATTEMPT" -gt 1 ]; then
+            SOURCE_RUN_ID="$CURRENT_RUN_ID"
+            SOURCE_RUN_ATTEMPT="$((CURRENT_RUN_ATTEMPT - 1))"
+            USE_PRIOR_ARTIFACTS=true
+          else
+            SOURCE_RUN_ID="$CURRENT_RUN_ID"
+            SOURCE_RUN_ATTEMPT="$CURRENT_RUN_ATTEMPT"
+            USE_PRIOR_ARTIFACTS=false
+          fi
+          if { [ "$RESUME_PYPI" = "true" ] || [ -n "$CENTRAL_DEPLOYMENT_ID" ]; } &&
+            [ "$USE_PRIOR_ARTIFACTS" != "true" ]; then
+            echo "::error::Registry resume requires a selected prior workflow attempt."
+            exit 1
+          fi
+          echo "source_run_id=$SOURCE_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "source_run_attempt=$SOURCE_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "use_prior_artifacts=$USE_PRIOR_ARTIFACTS" >> "$GITHUB_OUTPUT"
       - name: Validate release approval, policy, and registry readiness
         env:
           CURRENT_REF: ${{ github.ref }}
           CURRENT_SHA: ${{ github.sha }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           PYTHON_VERSION: ${{ inputs.python_version }}
@@ -75,6 +122,7 @@ jobs:
           CONFIRM_PYPI_UNUSED: ${{ inputs.confirm_pypi_unused }}
           CONFIRM_MAVEN_UNUSED: ${{ inputs.confirm_maven_unused }}
           RESUME_PYPI: ${{ inputs.resume_pypi }}
+          USE_PRIOR_ARTIFACTS: ${{ steps.recovery.outputs.use_prior_artifacts }}
           CENTRAL_DEPLOYMENT_ID: ${{ inputs.central_deployment_id }}
           PUBLISH_APPROVED: ${{ inputs.publish_approved }}
           MAVEN_CENTRAL_ENVIRONMENT_READY: ${{ vars.MAVEN_CENTRAL_ENVIRONMENT_READY }}
@@ -84,7 +132,8 @@ jobs:
             echo "::error::Coordinated releases must be dispatched from main."
             exit 1
           fi
-          if [ "$APPROVED_COMMIT" != "$CURRENT_SHA" ]; then
+          if [ "$APPROVED_COMMIT" != "$CURRENT_SHA" ] &&
+            [ "$USE_PRIOR_ARTIFACTS" != "true" ]; then
             echo "::error::The approved SHA must equal the exact workflow-dispatch commit."
             exit 1
           fi
@@ -100,12 +149,6 @@ jobs:
           fi
 
           python3 scripts/check_release_versions.py
-          if git diff-tree --root --no-commit-id --name-only -r -m "$APPROVED_COMMIT" |
-            grep -Eq '^mobile development support/(android/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle/|gradle\.properties$)'; then
-            python3 scripts/check_release_checks.py --require-android-codeql
-          else
-            python3 scripts/check_release_checks.py
-          fi
 
           arguments=(
             --approved-commit "$APPROVED_COMMIT"
@@ -114,6 +157,8 @@ jobs:
             --maven-version "$MAVEN_VERSION"
           )
           if [ "$PUBLISH_APPROVED" != "true" ]; then
+            arguments+=(--skip-pypi-registry-check --skip-maven-registry-check)
+          elif [ "$USE_PRIOR_ARTIFACTS" = "true" ]; then
             arguments+=(--skip-pypi-registry-check --skip-maven-registry-check)
           else
             if [ "$RESUME_PYPI" = "true" ]; then
@@ -137,29 +182,182 @@ jobs:
 
   python-artifacts:
     needs: preflight
+    if: ${{ needs.preflight.outputs.use_prior_artifacts != 'true' }}
     uses: ./.github/workflows/release.yml
     with:
       approved_commit: ${{ inputs.approved_commit }}
+      artifact_suffix: ${{ github.run_attempt }}
     permissions:
       contents: read
 
   android-artifacts:
     needs: preflight
+    if: ${{ needs.preflight.outputs.use_prior_artifacts != 'true' }}
     uses: ./.github/workflows/android-maven-publish.yml
     with:
       approved_commit: ${{ inputs.approved_commit }}
       maven_version: ${{ inputs.maven_version }}
+      artifact_suffix: ${{ github.run_attempt }}
     permissions:
       contents: read
 
+  release-codeql:
+    needs: preflight
+    if: ${{ inputs.publish_approved == true }}
+    uses: ./.github/workflows/codeql.yml
+    with:
+      approved_commit: ${{ inputs.approved_commit }}
+      force_all_languages: true
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      security-events: write
+
+  release-checks:
+    needs: [preflight, release-codeql]
+    if: ${{ inputs.publish_approved == true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Require successful checks and CodeQL results on the approved SHA
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: python scripts/check_release_checks.py --require-android-codeql
+
+  release-validation:
+    needs: [preflight, python-artifacts, android-artifacts]
+    if: >-
+      ${{ always() && needs.preflight.result == 'success' &&
+      (needs.preflight.outputs.use_prior_artifacts == 'true' ||
+      (needs.python-artifacts.result == 'success' && needs.android-artifacts.result == 'success')) }}
+    outputs:
+      artifact_name: validated-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Restore original Python distributions and manifest
+        if: ${{ needs.preflight.outputs.use_prior_artifacts == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validated-release-assets-${{ needs.preflight.outputs.source_run_id }}-${{ needs.preflight.outputs.source_run_attempt }}
+          path: release-assets
+          run-id: ${{ needs.preflight.outputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download fresh Python and Windows build artifacts
+        if: ${{ needs.preflight.outputs.use_prior_artifacts != 'true' }}
+        env:
+          RUN_ID: ${{ github.run_id }}
+          PYTHON_ARTIFACT_SUFFIX: ${{ needs.python-artifacts.outputs.python_artifact_suffix }}
+          WINDOWS_ARTIFACT_SUFFIX: ${{ needs.python-artifacts.outputs.windows_artifact_suffix }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          artifacts=(python-distributions python-sboms windows-app windows-sbom)
+          directories=(python python-sboms windows windows-sbom)
+          suffixes=("$PYTHON_ARTIFACT_SUFFIX" "$PYTHON_ARTIFACT_SUFFIX" "$WINDOWS_ARTIFACT_SUFFIX" "$WINDOWS_ARTIFACT_SUFFIX")
+          for index in "${!artifacts[@]}"; do
+            gh run download "$RUN_ID" \
+              --repo "$GITHUB_REPOSITORY" \
+              --name "${artifacts[$index]}-${suffixes[$index]}" \
+              --dir "release-assets/${directories[$index]}"
+          done
+      - name: Restore PyPI attempt state
+        if: ${{ inputs.resume_pypi == true }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-release-state-${{ needs.preflight.outputs.source_run_id }}-${{ needs.preflight.outputs.source_run_attempt }}
+          path: ${{ runner.temp }}/pypi-state-restore
+          run-id: ${{ needs.preflight.outputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install restored PyPI state
+        if: ${{ inputs.resume_pypi == true }}
+        env:
+          RESTORED_STATE: ${{ runner.temp }}/pypi-state-restore/pypi-state.json
+        run: cp "$RESTORED_STATE" release-assets/pypi-state.json
+      - name: Validate Python, Windows, and SBOM artifacts against the approved identity
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          USE_PRIOR_ARTIFACTS: ${{ needs.preflight.outputs.use_prior_artifacts }}
+        run: |
+          python scripts/check_release_artifacts.py \
+            --python-dir release-assets/python \
+            --windows-dir release-assets/windows \
+            --python-sbom-dir release-assets/python-sboms \
+            --windows-sbom-dir release-assets/windows-sbom \
+            --version "$PYTHON_VERSION" \
+            --commit "$APPROVED_COMMIT" \
+            --output release-assets/recomputed-manifest.json
+          if [ "$USE_PRIOR_ARTIFACTS" = "true" ]; then
+            cmp release-assets/recomputed-manifest.json release-assets/release-manifest.json
+          else
+            mv release-assets/recomputed-manifest.json release-assets/release-manifest.json
+          fi
+      - name: Reconcile PyPI before any registry publication
+        if: ${{ inputs.publish_approved == true }}
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          CONFIRM_PYPI_UNUSED: ${{ inputs.confirm_pypi_unused }}
+          REQUIRE_HISTORY_CONFIRMATION: ${{ needs.preflight.outputs.use_prior_artifacts }}
+          REQUIRE_PRIOR_ATTEMPT: ${{ inputs.resume_pypi }}
+        run: |
+          arguments=(
+            --manifest release-assets/release-manifest.json
+            --python-dir release-assets/python
+            --version "$PYTHON_VERSION"
+            --commit "$APPROVED_COMMIT"
+            --github-output "$GITHUB_OUTPUT"
+            --state-file release-assets/pypi-state.json
+          )
+          if [ "$REQUIRE_HISTORY_CONFIRMATION" = "true" ]; then
+            arguments+=(--require-unused-confirmation)
+          fi
+          if [ "$CONFIRM_PYPI_UNUSED" = "true" ]; then
+            arguments+=(--confirm-unused)
+          fi
+          if [ "$REQUIRE_PRIOR_ATTEMPT" = "true" ]; then
+            arguments+=(--require-prior-attempt)
+          fi
+          python scripts/reconcile_pypi_release.py "${arguments[@]}"
+      - name: Persist validated release assets for recovery
+        id: persist-assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validated-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 90
+
   publish-maven:
-    needs: [preflight, android-artifacts]
+    needs: [preflight, release-checks, release-validation]
+    outputs:
+      state_artifact_name: maven-deployment-state-${{ github.run_id }}-${{ github.run_attempt }}
     if: ${{ inputs.publish_approved == true && vars.MAVEN_CENTRAL_ENVIRONMENT_READY == 'true' }}
     runs-on: ubuntu-latest
     environment:
       name: maven-central
       url: https://central.sonatype.com/publishing/deployments
     permissions:
+      actions: read
+      checks: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,23 +367,73 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Resolve Central recovery attempt
+        id: recovery
+        env:
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          CURRENT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
+        run: |
+          if [ "$CURRENT_RUN_ATTEMPT" -gt 1 ]; then
+            SOURCE_RUN_ID="$CURRENT_RUN_ID"
+            SOURCE_RUN_ATTEMPT="$((CURRENT_RUN_ATTEMPT - 1))"
+          fi
+          echo "source_run_id=$SOURCE_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "source_run_attempt=$SOURCE_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Restore original signed Maven artifacts
+        if: ${{ needs.preflight.outputs.use_prior_artifacts == 'true' || github.run_attempt > 1 }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: maven-release-artifacts
+          name: maven-signed-artifacts-${{ steps.recovery.outputs.source_run_id }}-${{ steps.recovery.outputs.source_run_attempt }}
           path: release-assets/maven
+          run-id: ${{ steps.recovery.outputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download fresh Maven artifacts
+        if: ${{ needs.preflight.outputs.use_prior_artifacts != 'true' && github.run_attempt == 1 }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-release-artifacts-${{ needs.android-artifacts.outputs.artifact_suffix }}
+          path: release-assets/maven
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Restore prior Central deployment state
+        if: ${{ needs.preflight.outputs.use_prior_artifacts == 'true' || github.run_attempt > 1 }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-deployment-state-${{ steps.recovery.outputs.source_run_id }}-${{ steps.recovery.outputs.source_run_attempt }}
+          path: ${{ runner.temp }}/maven-state-restore
+          run-id: ${{ steps.recovery.outputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install prior Central deployment state
+        if: ${{ needs.preflight.outputs.use_prior_artifacts == 'true' || github.run_attempt > 1 }}
+        env:
+          RESTORED_STATE: ${{ runner.temp }}/maven-state-restore/maven-state.json
+          STATE_DIRECTORY: ${{ runner.temp }}
+        run: |
+          mkdir -p "$STATE_DIRECTORY"
+          cp "$RESTORED_STATE" "$STATE_DIRECTORY/maven-state.json"
       - name: Revalidate the release tag before publishing
         env:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: python scripts/check_release_tag.py --commit "$APPROVED_COMMIT" --tag "$RELEASE_TAG"
       - name: Reject missing Maven credentials before signing or upload
+        if: ${{ needs.preflight.outputs.use_prior_artifacts != 'true' && github.run_attempt == 1 }}
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVENCENTRALUSERNAME }}
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVENCENTRALPASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVENSIGNINGKEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVENSIGNINGPASSWORD }}
         run: python scripts/check_maven_credentials.py
+      - name: Reject missing Central credentials before resuming
+        if: ${{ needs.preflight.outputs.use_prior_artifacts == 'true' || github.run_attempt > 1 }}
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVENCENTRALUSERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVENCENTRALPASSWORD }}
+        run: python scripts/check_maven_credentials.py --central-only
       - name: Sign artifacts and verify against the public key
+        if: ${{ needs.preflight.outputs.use_prior_artifacts != 'true' && github.run_attempt == 1 }}
         env:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVENSIGNINGKEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVENSIGNINGPASSWORD }}
@@ -196,6 +444,18 @@ jobs:
             --release-dir release-assets/maven \
             --version "$MAVEN_VERSION" \
             --commit "$APPROVED_COMMIT"
+      - name: Persist original signed Maven artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven-signed-artifacts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-assets/maven/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Recheck required SHA checks after Central approval
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: python scripts/check_release_checks.py --require-android-codeql
       - name: Upload and reconcile the Maven Central deployment
         env:
           ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVENCENTRALUSERNAME }}
@@ -203,15 +463,20 @@ jobs:
           MAVEN_VERSION: ${{ inputs.maven_version }}
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           CENTRAL_DEPLOYMENT_ID: ${{ inputs.central_deployment_id }}
+          CONFIRM_MAVEN_UNUSED: ${{ inputs.confirm_maven_unused }}
+          MAVEN_STATE_FILE: ${{ runner.temp }}/maven-state.json
         run: |
           arguments=(
             --release-dir release-assets/maven
             --version "$MAVEN_VERSION"
             --commit "$APPROVED_COMMIT"
             --deployment-name "LFASADC-android-$MAVEN_VERSION-$APPROVED_COMMIT"
-            --state-file release-assets/maven/maven-state.json
+            --state-file "$MAVEN_STATE_FILE"
             --publish
           )
+          if [ "$CONFIRM_MAVEN_UNUSED" = "true" ]; then
+            arguments+=(--confirm-maven-unused)
+          fi
           if [ -n "$CENTRAL_DEPLOYMENT_ID" ]; then
             arguments+=(--deployment-id "$CENTRAL_DEPLOYMENT_ID")
           fi
@@ -219,19 +484,24 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: maven-deployment-state
-          path: release-assets/maven/maven-state.json
-          if-no-files-found: error
+          name: maven-deployment-state-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/maven-state.json
+          if-no-files-found: warn
           retention-days: 90
 
   publish-pypi:
-    needs: [preflight, python-artifacts, publish-maven]
+    needs: [preflight, release-checks, release-validation, publish-maven]
+    outputs:
+      published_verified: ${{ steps.pypi-verify.outputs.published_verified }}
+      release_assets_name: coordinated-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
     if: ${{ inputs.publish_approved == true && vars.PYPI_TRUSTED_PUBLISHER_READY == 'true' }}
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/LFSDC
     permissions:
+      actions: read
+      checks: read
       contents: read
       id-token: write
       attestations: write
@@ -243,23 +513,41 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Resolve PyPI recovery attempt
+        id: recovery
+        env:
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          CURRENT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id }}
+          SOURCE_RUN_ATTEMPT: ${{ needs.preflight.outputs.source_run_attempt }}
+        run: |
+          if [ "$CURRENT_RUN_ATTEMPT" -gt 1 ]; then
+            SOURCE_RUN_ID="$CURRENT_RUN_ID"
+            SOURCE_RUN_ATTEMPT="$((CURRENT_RUN_ATTEMPT - 1))"
+          fi
+          echo "source_run_id=$SOURCE_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "source_run_attempt=$SOURCE_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Download validated original release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: python-distributions
-          path: release-assets/python
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+          name: ${{ needs.release-validation.outputs.artifact_name }}
+          path: release-assets
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Restore prior PyPI attempt state
+        if: ${{ inputs.resume_pypi == true || github.run_attempt > 1 }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-app
-          path: release-assets/windows
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: python-sboms
-          path: release-assets/python-sboms
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-sbom
-          path: release-assets/windows-sbom
-      - name: Validate exact release artifacts and SBOMs
+          name: pypi-release-state-${{ steps.recovery.outputs.source_run_id }}-${{ steps.recovery.outputs.source_run_attempt }}
+          path: ${{ runner.temp }}/pypi-state-restore
+          run-id: ${{ steps.recovery.outputs.source_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install prior PyPI attempt state
+        if: ${{ inputs.resume_pypi == true || github.run_attempt > 1 }}
+        env:
+          RESTORED_STATE: ${{ runner.temp }}/pypi-state-restore/pypi-state.json
+        run: cp "$RESTORED_STATE" release-assets/pypi-state.json
+      - name: Revalidate original Python, Windows, and SBOM artifacts
         env:
           PYTHON_VERSION: ${{ inputs.python_version }}
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
@@ -271,7 +559,15 @@ jobs:
             --windows-sbom-dir release-assets/windows-sbom \
             --version "$PYTHON_VERSION" \
             --commit "$APPROVED_COMMIT" \
-            --output release-assets/release-manifest.json
+            --output release-assets/recomputed-manifest.json
+          cmp release-assets/recomputed-manifest.json release-assets/release-manifest.json
+      - name: Restore Maven deployment state for release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.publish-maven.outputs.state_artifact_name }}
+          path: release-assets/maven-state
+          run-id: ${{ github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Attest Python distributions
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -285,14 +581,28 @@ jobs:
         env:
           PYTHON_VERSION: ${{ inputs.python_version }}
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          CONFIRM_PYPI_UNUSED: ${{ inputs.confirm_pypi_unused }}
+          REQUIRE_HISTORY_CONFIRMATION: ${{ needs.preflight.outputs.use_prior_artifacts == 'true' || github.run_attempt > 1 }}
+          REQUIRE_PRIOR_ATTEMPT: ${{ inputs.resume_pypi }}
         run: |
-          python scripts/reconcile_pypi_release.py \
+          arguments=(
             --manifest release-assets/release-manifest.json \
             --python-dir release-assets/python \
             --version "$PYTHON_VERSION" \
             --commit "$APPROVED_COMMIT" \
             --github-output "$GITHUB_OUTPUT" \
             --state-file release-assets/pypi-state.json
+          )
+          if [ "$REQUIRE_HISTORY_CONFIRMATION" = "true" ]; then
+            arguments+=(--require-unused-confirmation)
+          fi
+          if [ "$CONFIRM_PYPI_UNUSED" = "true" ]; then
+            arguments+=(--confirm-unused)
+          fi
+          if [ "$REQUIRE_PRIOR_ATTEMPT" = "true" ]; then
+            arguments+=(--require-prior-attempt)
+          fi
+          python scripts/reconcile_pypi_release.py "${arguments[@]}"
       - name: Record pending PyPI upload outcome
         if: ${{ steps.pypi-reconcile.outputs.publish_required == 'true' }}
         env:
@@ -312,12 +622,18 @@ jobs:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: python scripts/check_release_tag.py --commit "$APPROVED_COMMIT" --tag "$RELEASE_TAG"
+      - name: Recheck required SHA checks after PyPI approval
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: python scripts/check_release_checks.py --require-android-codeql
       - name: Publish distributions to PyPI
         if: ${{ steps.pypi-reconcile.outputs.publish_required == 'true' }}
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: release-assets/python
       - name: Verify published PyPI file hashes
+        id: pypi-verify
         env:
           PYTHON_VERSION: ${{ inputs.python_version }}
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
@@ -327,7 +643,9 @@ jobs:
             --python-dir release-assets/python \
             --version "$PYTHON_VERSION" \
             --commit "$APPROVED_COMMIT" \
-            --state-file release-assets/pypi-state.json
+            --state-file release-assets/pypi-state.json \
+            --github-output "$GITHUB_OUTPUT" \
+            --require-published
       - name: Generate Winget manifests
         env:
           VERSION: ${{ inputs.python_version }}
@@ -341,7 +659,7 @@ jobs:
             --output-dir release-assets/winget
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: maven-deployment-state
+          name: ${{ needs.publish-maven.outputs.state_artifact_name }}
           path: release-assets/maven-state
       - name: Generate checksums for release assets
         run: |
@@ -351,14 +669,21 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
-          name: coordinated-release-assets
+          name: coordinated-release-assets-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-assets/
+          if-no-files-found: warn
+          retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: pypi-release-state-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-assets/pypi-state.json
           if-no-files-found: warn
           retention-days: 90
 
   create-github-release:
     needs: [preflight, publish-maven, publish-pypi]
-    if: ${{ inputs.publish_approved == true }}
+    if: ${{ inputs.publish_approved == true && needs.publish-pypi.outputs.published_verified == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -369,7 +694,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: coordinated-release-assets
+          name: ${{ needs.publish-pypi.outputs.release_assets_name }}
           path: release-assets
       - name: Revalidate the release tag before creating a GitHub Release
         env:

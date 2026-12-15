@@ -7,6 +7,17 @@ on:
         description: Full commit SHA approved by the coordinating workflow
         required: true
         type: string
+      artifact_suffix:
+        description: Workflow attempt used to isolate immutable build artifacts
+        required: true
+        type: string
+    outputs:
+      python_artifact_suffix:
+        description: Attempt containing the Python distributions and SBOMs
+        value: ${{ jobs['python-distributions'].outputs.artifact_suffix }}
+      windows_artifact_suffix:
+        description: Attempt containing the Windows application and SBOM
+        value: ${{ jobs['windows-app'].outputs.artifact_suffix }}
 
 permissions:
   contents: read
@@ -14,6 +25,8 @@ permissions:
 jobs:
   python-distributions:
     runs-on: ubuntu-latest
+    outputs:
+      artifact_suffix: ${{ github.run_attempt }}
     defaults:
       run:
         working-directory: Linux_MacOs_Windows support
@@ -31,12 +44,12 @@ jobs:
         run: python scripts/create_release_sboms.py --output-dir "$RUNNER_TEMP/release-sboms" dist/*.whl dist/*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-sboms
+          name: python-sboms-${{ inputs.artifact_suffix }}
           path: ${{ runner.temp }}/release-sboms/*.cdx.json
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-distributions
+          name: python-distributions-${{ inputs.artifact_suffix }}
           path: Linux_MacOs_Windows support/dist/*
           if-no-files-found: error
 
@@ -60,11 +73,11 @@ jobs:
         run: python scripts\create_release_sboms.py --output-dir "$env:RUNNER_TEMP\release-sboms" dist\api-format-fix-windows-x64.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-sbom
+          name: windows-sbom-${{ inputs.artifact_suffix }}
           path: ${{ runner.temp }}/release-sboms/*.cdx.json
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-app
+          name: windows-app-${{ inputs.artifact_suffix }}
           path: Linux_MacOs_Windows support\dist\api-format-fix-windows-x64.zip
           if-no-files-found: error

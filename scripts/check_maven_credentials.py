@@ -1,5 +1,6 @@
 """Check Maven publishing credential presence without printing secret values."""
 
+import argparse
 import os
 import sys
 
@@ -13,8 +14,12 @@ REQUIRED_CREDENTIALS = (
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--central-only", action="store_true")
+    args = parser.parse_args()
+    required = REQUIRED_CREDENTIALS[:2] if args.central_only else REQUIRED_CREDENTIALS
     missing = []
-    for name in REQUIRED_CREDENTIALS:
+    for name in required:
         value = os.environ.get(name)
         if not value or (name != SIGNING_PASSWORD and not value.strip()):
             missing.append(name)

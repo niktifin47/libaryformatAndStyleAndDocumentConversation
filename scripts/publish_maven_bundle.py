@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from validate_maven_artifacts import ARTIFACT, GROUP, validate_release_directory
 
@@ -25,8 +25,30 @@ DEPLOYMENT_ID = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
 DEPLOYMENT_STATES = {"PENDING", "VALIDATING", "VALIDATED", "PUBLISHING", "PUBLISHED", "FAILED"}
+ATTEMPT_STATES = {
+    "UPLOAD_STARTED",
+    "UPLOAD_OUTCOME_UNKNOWN",
+    "UPLOADED",
+    "VALIDATING",
+    "VALIDATED",
+    "PUBLISHING",
+    "PUBLISH_REQUESTED",
+    "PUBLISH_OUTCOME_UNKNOWN",
+    "PUBLISHED",
+    "FAILED",
+    "AVAILABLE",
+}
 MAX_BUNDLE_BYTES = 100 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+
+
+class RejectRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+def open_without_redirect(request: Request, *, timeout: int):
+    return build_opener(RejectRedirectHandler).open(request, timeout=timeout)
 
 
 def sha256(data: bytes) -> str:
@@ -112,13 +134,20 @@ def publication_files(release_dir: Path, version: str) -> tuple[Path, dict[str, 
 def create_bundle(release_dir: Path, version: str) -> tuple[Path, dict[str, str]]:
     artifact_directory, records = publication_files(release_dir, version)
     bundle_path = release_dir / "central-release-bundle.zip"
-    if bundle_path.exists():
-        raise ValueError("Maven Central bundle already exists")
+    if bundle_path.is_symlink():
+        raise ValueError("Maven Central bundle path must not be a symbolic link")
     relative_root = PurePosixPath(*GROUP.split(".")) / ARTIFACT / version
     try:
         with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
             for name in sorted(records):
-                bundle.write(artifact_directory / name, str(relative_root / name))
+                info = zipfile.ZipInfo(
+                    str(relative_root / name),
+                    date_time=(1980, 1, 1, 0, 0, 0),
+                )
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                bundle.writestr(info, (artifact_directory / name).read_bytes())
     except (OSError, zipfile.BadZipFile) as error:
         raise ValueError("Unable to create Maven Central deployment bundle") from error
     if bundle_path.stat().st_size <= 0 or bundle_path.stat().st_size > MAX_BUNDLE_BYTES:
@@ -150,7 +179,7 @@ def api_request(
         headers["Content-Type"] = content_type
     request = Request(url, data=body, headers=headers, method=method)
     try:
-        with urlopen(request, timeout=30) as response:
+        with open_without_redirect(request, timeout=30) as response:
             if response.geturl() != url:
                 raise ValueError("Central Portal returned an unexpected redirect")
             payload = response.read(max_bytes + 1)
@@ -245,7 +274,7 @@ def verify_deployment_artifacts(
 def public_artifact(url: str) -> bytes | None:
     request = Request(url, headers={"Accept": "application/octet-stream"})
     try:
-        with urlopen(request, timeout=20) as response:
+        with open_without_redirect(request, timeout=20) as response:
             if response.geturl() != url:
                 raise ValueError("Maven Central returned an unexpected redirect")
             body = response.read(MAX_RESPONSE_BYTES + 1)
@@ -278,6 +307,36 @@ def write_ledger(path: Path, ledger: dict[str, object]) -> None:
     os.replace(temporary_path, path)
 
 
+def read_ledger(path: Path) -> dict[str, object] | None:
+    if not path.exists():
+        return None
+    try:
+        ledger = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("Existing Maven deployment state is unreadable") from error
+    if (
+        not isinstance(ledger, dict)
+        or ledger.get("schemaVersion") != 1
+        or not isinstance(ledger.get("commit"), str)
+        or not isinstance(ledger.get("version"), str)
+        or not isinstance(ledger.get("deploymentName"), str)
+        or not isinstance(ledger.get("deploymentState"), str)
+        or not isinstance(ledger.get("history"), list)
+        or not all(
+            isinstance(item, dict) and isinstance(item.get("state"), str)
+            for item in ledger["history"]
+        )
+    ):
+        raise ValueError("Existing Maven deployment state is invalid")
+    deployment_id = ledger.get("deploymentId")
+    if deployment_id is not None and (
+        not isinstance(deployment_id, str)
+        or DEPLOYMENT_ID.fullmatch(deployment_id) is None
+    ):
+        raise ValueError("Existing Maven deployment state has an invalid deployment ID")
+    return ledger
+
+
 def record_state(ledger: dict[str, object], state: str) -> None:
     previous_state = ledger.get("deploymentState")
     ledger["deploymentState"] = state
@@ -297,6 +356,7 @@ def release(
     state_file: Path,
     poll_interval: int,
     timeout: int,
+    confirm_unused: bool = False,
 ) -> dict[str, object]:
     if not isinstance(deployment_name, str) or not deployment_name.strip():
         raise ValueError("A Maven deployment name is required")
@@ -311,20 +371,50 @@ def release(
     if deployment_id is not None and DEPLOYMENT_ID.fullmatch(deployment_id) is None:
         raise ValueError("Resume requires a valid Central deployment ID")
     bundle, file_hashes = create_bundle(release_dir, version)
-    ledger: dict[str, object] = {
-        "schemaVersion": 1,
-        "commit": commit,
-        "version": version,
-        "deploymentName": deployment_name,
-        "deploymentId": deployment_id,
-        "deploymentState": "PREPARED",
-        "artifactSha256": manifest["artifacts"],
-        "bundleSha256": sha256(bundle.read_bytes()),
-        "history": [],
-    }
+    bundle_digest = sha256(bundle.read_bytes())
+    ledger = read_ledger(state_file)
+    restored_state = ledger is not None
+    if ledger is None:
+        ledger = {
+            "schemaVersion": 1,
+            "commit": commit,
+            "version": version,
+            "deploymentName": deployment_name,
+            "deploymentId": deployment_id,
+            "deploymentState": "PREPARED",
+            "artifactSha256": manifest["artifacts"],
+            "bundleSha256": bundle_digest,
+            "history": [],
+        }
+    elif (
+        ledger.get("commit") != commit
+        or ledger.get("version") != version
+        or ledger.get("deploymentName") != deployment_name
+        or ledger.get("artifactSha256") != manifest["artifacts"]
+        or ledger.get("bundleSha256") != bundle_digest
+    ):
+        raise ValueError("Existing Maven deployment state belongs to different release artifacts")
+    stored_deployment_id = ledger.get("deploymentId")
+    if stored_deployment_id is not None:
+        if deployment_id is not None and deployment_id != stored_deployment_id:
+            raise ValueError("Central deployment ID does not match the saved attempt")
+        deployment_id = stored_deployment_id
+    elif deployment_id is not None:
+        ledger["deploymentId"] = deployment_id
+    elif publish and deployment_id is None and (
+        ledger.get("deploymentState") in ATTEMPT_STATES
+        or any(item.get("state") in ATTEMPT_STATES for item in ledger["history"])
+    ):
+        raise ValueError(
+            "The previous Central upload outcome is uncertain; recover its deployment ID before retrying."
+        )
+    elif publish and restored_state and deployment_id is None and not confirm_unused:
+        raise ValueError("Confirm Maven version history before retrying without a saved deployment ID")
     write_ledger(state_file, ledger)
 
     if not publish:
+        if ledger.get("deploymentState") in {"UPLOAD_STARTED", "UPLOAD_OUTCOME_UNKNOWN"}:
+            return ledger
         ledger["availabilityState"] = "NOT_PUBLISHED"
         write_ledger(state_file, ledger)
         return ledger
@@ -346,7 +436,12 @@ def release(
         record_state(ledger, "UPLOADED")
         write_ledger(state_file, ledger)
     started = time.monotonic()
-    publish_requested = False
+    history = ledger.get("history", [])
+    publish_requested = bool(ledger.get("publishRequestedAt")) or any(
+        isinstance(item, dict)
+        and item.get("state") in {"PUBLISH_REQUESTED", "PUBLISH_OUTCOME_UNKNOWN"}
+        for item in history
+    )
     while True:
         current_state, details = deployment_status(deployment_id, token)
         record_state(ledger, current_state)
@@ -357,13 +452,22 @@ def release(
         if current_state == "VALIDATED":
             verify_deployment_artifacts(deployment_id, token, file_hashes, version)
             if not publish_requested:
-                result = api_request(
-                    f"{API_BASE}/deployment/{deployment_id}",
-                    token,
-                    method="POST",
-                    body=b"",
-                )
+                try:
+                    result = api_request(
+                        f"{API_BASE}/deployment/{deployment_id}",
+                        token,
+                        method="POST",
+                        body=b"",
+                    )
+                except ValueError as error:
+                    record_state(ledger, "PUBLISH_OUTCOME_UNKNOWN")
+                    write_ledger(state_file, ledger)
+                    raise ValueError(
+                        "Central publish outcome is unknown; inspect the deployment before retrying."
+                    ) from error
                 if result is None or result[0] != 204:
+                    record_state(ledger, "PUBLISH_OUTCOME_UNKNOWN")
+                    write_ledger(state_file, ledger)
                     raise ValueError("Central Portal did not accept the publish request")
                 publish_requested = True
                 ledger["publishRequestedAt"] = utc_now()
@@ -404,6 +508,7 @@ def main() -> int:
     parser.add_argument("--state-file", type=Path, required=True)
     parser.add_argument("--poll-interval", type=int, default=10)
     parser.add_argument("--timeout", type=int, default=3600)
+    parser.add_argument("--confirm-maven-unused", action="store_true")
     parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()
     try:
@@ -417,6 +522,7 @@ def main() -> int:
             state_file=args.state_file,
             poll_interval=args.poll_interval,
             timeout=args.timeout,
+            confirm_unused=args.confirm_maven_unused,
         )
     except (OSError, TypeError, ValueError, zipfile.BadZipFile) as error:
         print(f"Maven Central release failed:\n{error}", file=sys.stderr)

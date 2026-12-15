@@ -11,6 +11,14 @@ on:
         description: Exact Maven artifact version at the approved commit
         required: true
         type: string
+      artifact_suffix:
+        description: Workflow attempt used to isolate immutable build artifacts
+        required: true
+        type: string
+    outputs:
+      artifact_suffix:
+        description: Workflow attempt used for the uploaded artifacts
+        value: ${{ jobs.prepare.outputs.artifact_suffix }}
 
 permissions:
   contents: read
@@ -18,6 +26,8 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    outputs:
+      artifact_suffix: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,7 +88,7 @@ jobs:
             --no-daemon --console=plain
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: maven-release-artifacts
+          name: maven-release-artifacts-${{ inputs.artifact_suffix }}
           path: mobile development support/android/build/maven-central/
           if-no-files-found: error
           retention-days: 90

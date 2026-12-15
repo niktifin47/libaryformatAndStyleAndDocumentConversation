@@ -67,7 +67,7 @@ def verify_signature_status(output: bytes, expected_fingerprint: str) -> None:
         fields = line.split()
         if len(fields) < 2 or fields[0] != "[GNUPG:]":
             continue
-        if fields[1] in {"EXPKEYSIG", "KEYEXPIRED", "KEYREVOKED", "REVKEYSIG", "SIGEXPIRED"}:
+        if fields[1] in {"EXPKEYSIG", "EXPSIG", "KEYREVOKED", "REVKEYSIG"}:
             raise ValueError("Maven signing key or signature is expired or revoked")
         if fields[1] != "VALIDSIG":
             continue
