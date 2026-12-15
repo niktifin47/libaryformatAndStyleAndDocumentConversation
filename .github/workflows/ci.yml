@@ -295,8 +295,13 @@ jobs:
       - name: Test, build, and lint Android
         run: |
           cd "mobile development support"
-          bash ./gradlew :android:testDebugUnitTest :android:assembleDebug :android:lintDebug :android:createDebugUnitTestCoverageReport \
+          bash ./gradlew :android:testDebugUnitTest :android:assembleDebug :android:assembleRelease :android:lintDebug :android:createDebugUnitTestCoverageReport \
             --no-daemon --build-cache --continue --stacktrace --console=plain 2>&1 | tee ../reports/gradle.log
+      - name: Verify release AAR consumers
+        run: |
+          cd "mobile development support"
+          bash ./gradlew -p consumer-aar :app:testDebugUnitTest :app:assembleDebug :app:lintDebug \
+            --no-daemon --build-cache --continue --stacktrace --console=plain 2>&1 | tee ../reports/consumer-aar-gradle.log
       - name: Verify Android coverage
         run: python3 scripts/check_coverage.py android "mobile development support/android/build/reports/coverage/test/debug/report.xml"
       - name: Generate Android API reference
@@ -313,6 +318,8 @@ jobs:
             reports/
             mobile development support/android/build/reports/
             mobile development support/android/build/test-results/
+            mobile development support/consumer-aar/app/build/reports/
+            mobile development support/consumer-aar/app/build/test-results/
             mobile development support/android/build/dokka/html/
           retention-days: 14
 

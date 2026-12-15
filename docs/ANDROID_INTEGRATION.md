@@ -149,5 +149,24 @@ This local build does not sign or publish anything.
 
 Consumer unit tests run on Robolectric SDK 35. Building a minimum-SDK-23 APK
 does not prove execution on API 23; device/emulator execution remains X03.
-This check also does not verify a published Maven artifact or replace W10's
-Kotlin/Java release-artifact consumer checks.
+
+## Compiled AAR consumer check (W10)
+
+The [AAR consumer](../mobile%20development%20support/consumer-aar) is a separate
+Gradle application build that does not include the library project. It consumes
+`android/build/outputs/aar/android-release.aar`, resolves the declared PDFBox
+Android dependency, and compiles Kotlin and Java JUnit consumers against the
+artifact's public API. From `mobile development support`, build the release AAR
+and then run:
+
+```powershell
+.\gradlew.bat :android:assembleRelease --no-daemon --console=plain
+.\gradlew.bat -p .\consumer-aar :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon --console=plain
+```
+
+On Linux/macOS replace `.\gradlew.bat` with `./gradlew`. The tests exercise
+capability discovery, options, typed errors, conversions, Kotlin defaults, and
+Java's compiled full-argument signatures. CI runs the same sequence. This
+verifies the release AAR's classes and runtime dependency wiring, but it does
+not verify a Maven Central publication, remote POM metadata, signatures, or
+registry availability. Those checks remain owned by Objective Y.

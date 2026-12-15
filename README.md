@@ -150,8 +150,11 @@ output uses escaped text and semantic elements; DOCX/PDF output rebuilds
 paragraphs, headings, lists, and selected colors. DOCX table cells are emitted
 as separate paragraphs and images are omitted. PDF input has no OCR, and PDF
 output depends on the selected font's glyph coverage; unsupported glyphs may be
-replaced with placeholders. Android supports only `.md`, `.cv`, `.txt`, `.docx`,
-and `.pdf` as inputs.
+replaced with placeholders. On Android, supported characters neighboring an
+unsupported glyph, combining mark, control, or emoji/ZWJ sequence are retained;
+only the renderer's unsupported characters or documented fallback are
+affected. Android supports only `.md`, `.cv`, `.txt`, `.docx`, and `.pdf` as
+inputs.
 
 When converting non-Markdown input to Markdown, punctuation that could be interpreted as markup is backslash-escaped in text blocks. Markdown and CV input retain their existing markup.
 
@@ -205,8 +208,18 @@ list starts/restarts, and does not silently sanitize characters outside its
 documented scope. See [the error contract](docs/ERROR_MIGRATION.md#android-comniktifin47apiformatfix).
 Android HTML still uses browser-default heading sizes: `headingSizePt` affects
 DOCX/PDF, not HTML. Changing that appearance (W03) is deferred.
+Positive finite `fontSizePt` and `headingSizePt` values are accepted without an
+arbitrary library cap. Callers are responsible for choosing practical sizes;
+the renderer may wrap or paginate extreme positive values while retaining valid
+output structure and extracted text.
 See [Android integration](docs/ANDROID_INTEGRATION.md) for local Gradle module
 integration and the Maven Central release coordinates.
+
+Empty and whitespace-only text produce an empty Markdown result, a valid HTML
+container, a valid one-page empty PDF, and a valid empty DOCX. Reading those
+generated PDF/DOCX artifacts back produces empty Markdown. Explicitly
+unsupported extensions still fail with `UnsupportedFormatException`; they do
+not become empty plain-text conversions.
 
 `ApiFormatFix.getFormatCapabilities()` returns an immutable map keyed by file
 extension. Each `FormatCapability` reports whether Android can read and write
