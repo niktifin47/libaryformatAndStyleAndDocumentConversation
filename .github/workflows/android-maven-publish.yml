@@ -50,8 +50,6 @@ jobs:
             :android:generateMetadataFileForMavenPublication \
             --no-daemon --build-cache --stacktrace --console=plain
       - name: Verify Android coverage
-        env:
-          GITHUB_WORKSPACE: ${{ github.workspace }}
         run: python3 scripts/check_coverage.py android "$GITHUB_WORKSPACE/mobile development support/android/build/reports/coverage/test/debug/report.xml"
       - name: Prepare and validate the immutable Maven artifact set
         env:
