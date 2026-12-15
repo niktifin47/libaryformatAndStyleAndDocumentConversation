@@ -3,7 +3,6 @@ package com.niktifin47.apiformatfix
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,11 +22,7 @@ class PdfUnicodeTest {
             .use(PDFTextStripper()::getText)
             .trim()
 
-        for (neighbor in listOf("A", "B", "C", "D", "E", "F")) {
-            assertTrue(extracted.contains(neighbor))
-        }
-        assertTrue(extracted.contains("?"))
-        assertTrue(!extracted.contains("Привет"))
+        assertEquals("A?B?C? D?E ?????? F", extracted)
     }
 
     @Test

@@ -2,6 +2,8 @@ package com.niktifin47.apiformatfix
 
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -58,7 +60,11 @@ class ObjectiveWContractTest {
             val pdf = ApiFormatFix.formatContent(context, source, "md", "pdf", template)
 
             assertTrue(html.contains("font-family: Arial"))
-            assertTrue(docx.isNotEmpty())
+            assertEquals(
+                "# Extreme\n\n- item\n",
+                ApiFormatFix.formatContent(context, docx, "docx", "md")
+                    .toString(Charsets.UTF_8),
+            )
             assertEquals("%PDF", pdf.take(4).toByteArray().toString(Charsets.US_ASCII))
             assertTrue(
                 PDDocument.load(ByteArrayInputStream(pdf)).use(PDFTextStripper()::getText)
@@ -139,8 +145,17 @@ class ObjectiveWContractTest {
         }
 
         val twoPages = PDDocument().use { document ->
-            document.addPage(PDPage())
-            document.addPage(PDPage())
+            repeat(2) {
+                val page = PDPage()
+                document.addPage(page)
+                PDPageContentStream(document, page).use { stream ->
+                    stream.beginText()
+                    stream.setFont(PDType1Font.HELVETICA, 12f)
+                    stream.newLineAtOffset(50f, 700f)
+                    stream.showText("AB")
+                    stream.endText()
+                }
+            }
             ByteArrayOutputStream().also { document.save(it) }.toByteArray()
         }
         val pageExceeded = assertThrows(ResourceLimitException::class.java) {
