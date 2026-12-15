@@ -69,6 +69,9 @@ def verify_artifact(artifact: Path, version: str, workspace: Path) -> None:
         "module = Path(api_format_fix.__file__).resolve()\n"
         "assert module.is_relative_to(root), (module, root)\n"
         "assert api_format_fix.__version__ == sys.argv[2], api_format_fix.__version__\n"
+        "assert 'format_content' in api_format_fix.__all__\n"
+        "assert 'get_format_capabilities' in api_format_fix.__all__\n"
+        "assert api_format_fix.get_format_capabilities()['.md'].can_read is True\n"
         "output = api_format_fix.format_content('# Release smoke', 'md', 'html')\n"
         "assert isinstance(output, str) and '<h1>Release smoke</h1>' in output\n"
         "print(api_format_fix.__version__)\n"
@@ -88,7 +91,7 @@ def verify_artifact(artifact: Path, version: str, workspace: Path) -> None:
         raise RuntimeError(f"Installed import reported unexpected version: {result.stdout!r}")
     if cli_result.stdout.strip() != expected_version:
         raise RuntimeError(f"Installed CLI reported unexpected version: {cli_result.stdout!r}")
-    print(f"Verified {artifact.name}: import, public conversion, and CLI entry point")
+    print(f"Verified {artifact.name}: public API, conversion, and CLI entry point")
 
 
 def verify(dist_dir: Path, version: str) -> None:

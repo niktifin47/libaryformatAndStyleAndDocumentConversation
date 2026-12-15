@@ -16,6 +16,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.Writer
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.Collections
 import java.util.Locale
@@ -419,11 +420,22 @@ object ApiFormatFix {
         return if (normalized.isEmpty() || normalized.startsWith(".")) normalized else ".$normalized"
     }
 
-    private fun decodeUtf8(data: ByteArray): String = Charsets.UTF_8.newDecoder()
-        .onMalformedInput(CodingErrorAction.REPORT)
-        .onUnmappableCharacter(CodingErrorAction.REPORT)
-        .decode(ByteBuffer.wrap(data))
-        .toString()
+    private fun decodeUtf8(data: ByteArray, inputSuffix: String): String {
+        val buffer = ByteBuffer.wrap(data)
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(buffer)
+                .toString()
+        } catch (error: CharacterCodingException) {
+            throw DocumentParseException(
+                "Could not decode ${inputSuffix.uppercase()} document as UTF-8 " +
+                    "at byte offset ${buffer.position()}.",
+                error,
+            )
+        }
+    }
 
     /** Find suspicious invisible/control characters in Markdown, CV, or plain text. */
     @JvmStatic
@@ -491,7 +503,7 @@ object ApiFormatFix {
     ): List<DocumentBlock> {
         checkInputSize(inputData.size.toLong(), suffix, resourceLimits)
         val document = when (suffix) {
-            in textFormats -> parseMarkdown(decodeUtf8(inputData))
+            in textFormats -> parseMarkdown(decodeUtf8(inputData, suffix))
             ".docx" -> parseDocx(inputData, resourceLimits)
             else -> parsePdf(context, inputData, resourceLimits)
         }

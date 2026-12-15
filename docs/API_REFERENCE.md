@@ -14,6 +14,64 @@ comments, rather than maintained as a separate list of signatures.
 On an Actions CI run, download the relevant artifact from the run summary.
 References describe that run's checkout, not necessarily a published release.
 
+## Public contract inventory
+
+- **Python:** `api_format_fix.__all__` in
+  [`src/api_format_fix/__init__.py`](../Linux_MacOs_Windows%20support/src/api_format_fix/__init__.py)
+  is the authoritative runtime export list. The conversion, parsing,
+  capability, inspection, and security entry points are functions; model and
+  error classes are part of the same public module.
+- **npm:** [`src/index.ts`](../npm%20package/src/index.ts) is the authoritative
+  runtime and type export surface. The package export map exposes only `.`
+  and `./package.json`; files below `dist/` are not supported import paths.
+- **Android:** `ApiFormatFix` public methods, the `FormatCapability`,
+  `FormatTemplate`, and `ResourceLimits` models, and the typed exceptions are
+  documented by Dokka from
+  [`ApiFormatFix.kt`](../mobile%20development%20support/android/src/main/kotlin/com/niktifin47/apiformatfix/ApiFormatFix.kt).
+
+The capability APIs describe actual normalized extensions, read/write support,
+and format-specific optional dependencies where that platform has them.
+Platform differences remain explicit: Android does not claim every npm text
+input format, and the Android consumer dependency graph is not an npm optional
+peer system.
+
+## Errors and limits
+
+All Python and npm library conversion errors extend `ApiFormatFixError`.
+Python's parse, resource, unsupported-format, and invalid-option errors also
+inherit `ValueError`; `MissingDependencyError` also inherits `ImportError`.
+npm's error classes do not turn native file-system or JavaScript type errors
+into library errors. Android's conversion errors inherit
+`IllegalArgumentException`, and parse errors retain their underlying cause.
+
+Resource-limit fields are positive integers when set. Unset fields retain
+built-in safeguards. `maxInputBytes` counts UTF-8 bytes for string input, while
+`maxTextChars` counts Unicode code points rather than UTF-16 code units.
+Malformed text input is decoded strictly as UTF-8 and reports the first invalid
+byte offset with format context. Python and npm preserve this in a typed parse
+error; Android now does the same with `DocumentParseException`.
+
+Optional npm PDF peers and Python format extras are lazy-loaded. A package
+import, capability query, or conversion between formats that do not need those
+dependencies must still work when the optional packages are absent. A missing
+required package must produce the corresponding actionable dependency error.
+
+## Compatibility and deprecation policy
+
+Within an established major version, preserve public names, package subpaths,
+parameter names and defaults, overload behavior, capability values, error
+categories, documented resource-limit units, and supported normalized format
+extensions unless a change is a backwards-compatible extension. Additive
+exports and optional parameters are compatible only when existing calls and
+runtime behavior remain unchanged.
+
+Deprecations must ship in a tagged release with an API-reference or README
+notice, a migration example, and a replacement where one exists. Keep the
+deprecated behavior working for at least one subsequent stable minor release.
+Removal, a changed public default, changed exception inheritance, changed
+limit units, or a removed export requires a major-version decision and focused
+consumer regression coverage before release.
+
 ## Build locally
 
 Run each block from a fresh shell at the root of the checkout.
@@ -48,3 +106,30 @@ cd "mobile development support"
 
 Use `.\gradlew.bat` on Windows PowerShell. References are build outputs; do not
 commit them. To see the APIs in use, run the [examples](EXAMPLES.md).
+
+## Consumer checks
+
+Python release installation verification must consume the built wheel and
+source archive in separate clean virtual environments. It checks the installed
+module path, version, public conversion, capability discovery, and CLI entry
+point. npm's package contract test packs and installs the tarball in a clean
+temporary consumer, checks the root runtime export list, performs a conversion,
+and runs the installed CLI. The Android consumer build remains a local module
+integration check until a separately reviewed Maven artifact exists.
+
+## Objective P evidence
+
+| Task | Verified contract |
+| --- | --- |
+| P01 | Python's `__all__` and public parameter lists, npm's root runtime exports, and Android's Dokka source surface are inventoried. |
+| P02 | Python, npm, and Android tests cover error-family inheritance; native I/O and type errors remain distinct on npm. |
+| P03 | Unsupported extensions and absent Python/npm format dependencies produce typed, actionable failures. Android unsupported formats use a typed exception. |
+| P04 | Invalid presets, colors, fonts, styles, and resource limits retain explicit option errors without changing defaults. |
+| P05 | Each shared resource-limit field accepts the positive boundary of `1` and rejects nonpositive, fractional, `NaN`, and wrong-type values where the platform language permits them. |
+| P06 | Input limits count UTF-8 bytes and extracted-text limits count Unicode code points. Exact-boundary tests exist on all platforms. |
+| P07 | Malformed UTF-8 reports format context and a byte offset. Android now wraps `CharacterCodingException` in `DocumentParseException` instead of exposing the raw decoder exception. |
+| P08 | Shared capability fixtures cover the supported read/write matrix; conversion and optional-dependency tests exercise the advertised operations. |
+| P09 | Fresh-process tests block PDF packages and verify Python/npm core operations still load and run; Android has no equivalent optional peers. |
+| P10 | Python installs wheel and source archive consumers independently; npm packs, installs, imports, converts, and runs the CLI from a clean consumer. |
+| P11 | The compatibility and deprecation policy above governs public exports, signatures, defaults, errors, units, and removal. |
+| P12 | The Android malformed-UTF-8 behavior was a confirmed consumer-contract defect; the failure was captured by a focused regression assertion while preserving a typed cause. |

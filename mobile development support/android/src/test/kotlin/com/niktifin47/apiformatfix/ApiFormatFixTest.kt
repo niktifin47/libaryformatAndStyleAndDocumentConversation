@@ -19,7 +19,6 @@ import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
-import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -403,14 +402,19 @@ class ApiFormatFixTest {
     @Test
     fun invalidFormatsAndPresetsFailExplicitly() {
         val context = RuntimeEnvironment.getApplication()
-        assertThrows(CharacterCodingException::class.java) {
+        val malformedUtf8 = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(
                 context,
-                byteArrayOf(0xc3.toByte(), 0x28),
+                byteArrayOf(0x61, 0xc3.toByte(), 0x28),
                 "md",
                 "html",
             )
         }
+        assertEquals(
+            "Could not decode .MD document as UTF-8 at byte offset 1.",
+            malformedUtf8.message,
+        )
+        assertTrue(malformedUtf8.cause != null)
 
         try {
             ApiFormatFix.formatContent(context, "text", "docx", "md")
