@@ -11,11 +11,13 @@ On 2026-12-11, Maven Central returned HTTP 404 for the configured version's
 and [AAR](https://repo.maven.apache.org/maven2/io/github/niktifin47/LFASADC-android/0.1/LFASADC-android-0.1.aar).
 The version was therefore not publicly resolvable at that time.
 
-The owner requested a Maven release in [Objective Y](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/354).
-On 2026-12-11, a [search of public issue titles and bodies](https://github.com/search?q=repo%3Aniktifin47%2FlibaryformatAndStyleAndDocumentConversation%20is%3Aissue%20android%20in%3Atitle%2Cbody%20-author%3Aniktifin47&type=issues)
+The [owner's Objective Y request](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/354)
+asks for a coordinated Maven and PyPI release. On 2026-12-14, a
+[search of public issue titles and bodies](https://github.com/search?q=repo%3Aniktifin47%2FlibaryformatAndStyleAndDocumentConversation%20is%3Aissue%20android%20-author%3Aniktifin47&type=issues)
 for `android`, excluding issues authored by the owner, returned no matches.
-This does not measure interest expressed in comments or other channels, or
-downstream use.
+This is no evidence of external demand in issue titles or bodies; it does not
+measure comments, other channels, or downstream use. The owner request records
+release intent, not independent consumer demand.
 
 On the same date, the owner reported that the namespace is verified in the
 Central Portal and that no `0.1` deployment exists. These portal details were
@@ -34,8 +36,13 @@ Keep these states distinct when assessing a release:
 
 Before a release, confirm namespace verification and any deployment status in
 the Central Portal. A public 404 does not prove that no deployment exists. Do
-not include credentials or private keys in the record. Local source inclusion
-remains supported regardless of a future Maven release.
+not include credentials or private keys in the record. The Android publication
+configuration includes a sources JAR (`SourcesJar.Sources()`) in
+[build.gradle.kts](../mobile%20development%20support/android/build.gradle.kts).
+Local source inclusion also remains supported regardless of a future Maven
+release. The S12 demand review found no external issue request to change that
+decision, so neither the source-inclusion behavior nor the publication
+configuration is changed here.
 
 ## Maven Central
 

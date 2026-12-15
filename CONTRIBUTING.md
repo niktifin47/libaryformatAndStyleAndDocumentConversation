@@ -202,14 +202,23 @@ python scripts/verify_reproducible_wheels.py
 ```
 
 The S06 rerun used Python 3.14.7 and `build==1.6.1` with those pinned constraints.
-The two wheels matched byte-for-byte. The source archives were intentionally
-not compared by this check and remain subject to S07 investigation.
+The two wheels matched byte-for-byte. The S06 verifier is wheel-only and does
+not compare source archives.
 
-This does not establish reproducibility on the hosted Ubuntu/Python 3.12
-release runner or across toolchain versions. The release build remains
-unchanged and does not promise byte-identical rebuilds. Before making that
-claim, fix the release toolchain and source archive timestamps, then compare
-both artifact hashes in independent builds on the release runner.
+The S07 follow-up built source archives from two clean copies with source
+modification times set 48 hours apart, using Linux, Python 3.12.3,
+`build==1.6.1`, and the pinned build constraints. With
+`SOURCE_DATE_EPOCH=1700000000`, the archive hashes differed, all 56 tar-member
+timestamps differed, and the gzip header timestamps were `1797260388` and
+`1797260390` (build-time values, not the fixed epoch). The source archive is
+therefore not reproducible under this local toolchain, even with the fixed
+epoch. This result is limited to the tested local environment.
+
+The local wheel result does not establish reproducibility on the hosted
+Ubuntu/Python 3.12 release runner or across toolchain versions. The release
+build remains unchanged and does not promise byte-identical rebuilds. Before
+making that claim, fix the release toolchain and source archive timestamps,
+then compare both artifact hashes in independent builds on the release runner.
 
 ## Android revision-bound coverage baseline
 
@@ -501,6 +510,15 @@ separate Objective S checks. Existing release-contract coverage includes
 and `test_release_attestation_permission_is_scoped_to_publish`; rerun the full
 Python validation commands before merging a release-related change.
 
+The S11 review downloaded the three WinGet manifests attached to `v0.3.0`.
+Each parsed and passed Microsoft's
+[WinGet CLI v1.10.0 manifest JSON schema](https://github.com/microsoft/winget-cli/tree/master/schemas/JSON/manifests/v1.10.0)
+for its manifest type. The focused generator test also verifies the HTTPS
+release URL and SHA-256 calculated from its fixture asset. No manifests were
+submitted. This Linux schema check did not run the Windows `winget validate`
+command and does not establish that a future community submission will be
+accepted.
+
 ## Independent Python distribution installation checks
 
 Build the release artifacts, then test the wheel and source archive in separate
@@ -642,6 +660,24 @@ on a clean, reviewed checkout with passing CI:
 npm provenance links the tarball to its source and build. It does not prove
 the package is safe or reproducible, and it is separate from the GitHub
 attestations for the Python wheel and Windows ZIP.
+
+Objective S verification on 2026-12-14:
+
+- **S09:** `npm ci`, typecheck, all 116 npm tests, build, and `npm pack
+  --dry-run --json` succeeded on Node.js 26.13.0/npm 11.20.0. The pack listed
+  51 files. Installing the generated tarball in a clean temporary consumer
+  successfully imported the public package entry point and ran
+  `api-format-fix --version` (`0.3.0`).
+- **S10:** The `Publish npm package` workflow completed successfully on
+  2026-12-10 for commit `a6f36e72b404a539797d351d5148f2fcb81ac41d`. The public
+  npm v0.3.0 SLSA provenance names this repository, that commit, and workflow
+  run [48519918874](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/actions/runs/48519918874);
+  the published
+  [package provenance](https://www.npmjs.com/package/@niktifin42/api-format-fix/v/0.3.0?activeTab=provenance)
+  and `repository.url` match. A local `npm audit signatures` check could not
+  complete because DNS resolution for
+  `tuf-repo-cdn.sigstore.dev` failed. This verifies the recorded release, not
+  the current availability of repository secrets or future publishing.
 
 ## Workflow shell inputs
 
