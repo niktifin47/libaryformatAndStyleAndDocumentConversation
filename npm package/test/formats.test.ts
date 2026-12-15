@@ -18,7 +18,15 @@ import {
   formatContent,
   formatFile,
 } from "../src/index.ts";
-import { blockPackages, docx, makePdf, odt, withTempDir, zip } from "./helpers.ts";
+import {
+  blockPackages,
+  docx,
+  makePdf,
+  odt,
+  standardFontDataUrl,
+  withTempDir,
+  zip,
+} from "./helpers.ts";
 
 const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 const support = (name: string): string => new URL(`./support/${name}`, import.meta.url).href;
@@ -393,7 +401,7 @@ test("DOCX numbering preserves ordered, bulleted, and restarted lists", async ()
   const renderedDocx = await formatContent(bytes, ".docx", ".docx");
   assert.equal(await formatContent(renderedDocx, ".docx", ".md"), markdown);
   const pdf = await formatContent(bytes, ".docx", ".pdf");
-  const loading = getDocument({ data: new Uint8Array(pdf) });
+  const loading = getDocument({ data: new Uint8Array(pdf), standardFontDataUrl });
   const pdfDocument = await loading.promise;
   try {
     const pdfText = (await pdfDocument.getPage(1)).getTextContent();
@@ -821,10 +829,22 @@ test("PDF output and input round-trip text", async () => {
   });
 
   assert.equal(Buffer.from(pdf.subarray(0, 5)).toString("latin1"), "%PDF-");
-  const markdown = await formatContent(pdf, ".pdf", ".md");
+  const warnings: unknown[][] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args);
+  let markdown: string;
+  try {
+    markdown = await formatContent(pdf, ".pdf", ".md");
+  } finally {
+    console.warn = originalWarn;
+  }
   assert.match(markdown, /Summary/);
   assert.match(markdown, /First item/);
   assert.match(markdown, /Paragraph text\\\./);
+  assert.equal(
+    warnings.some((args) => args.some((value) => String(value).includes("standardFontDataUrl"))),
+    false,
+  );
 });
 
 test("PDF output draws document text literally and replaces unsupported characters", async () => {
@@ -864,7 +884,7 @@ test("PDF Unicode output matches the shared text-extraction fixture", async () =
     )
   ).trim();
   const pdf = await formatContent(source, ".md", ".pdf");
-  const loading = getDocument({ data: new Uint8Array(pdf) });
+  const loading = getDocument({ data: new Uint8Array(pdf), standardFontDataUrl });
   const document = await loading.promise;
 
   try {
@@ -920,7 +940,7 @@ test("extracted text and page limits apply to PDF", async () => {
     ".pdf",
   );
 
-  const loading = getDocument({ data: new Uint8Array(pdf) });
+  const loading = getDocument({ data: new Uint8Array(pdf), standardFontDataUrl });
   const document = await loading.promise;
   let exactTextLimit = 0;
   try {

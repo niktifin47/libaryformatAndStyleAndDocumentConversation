@@ -8,7 +8,7 @@ import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { COLOR_SCHEMES, OklchColor, OklchPalette, formatContent } from "../src/index.ts";
 import { strongSpans } from "../src/writers/inline.ts";
-import { docx } from "./helpers.ts";
+import { docx, standardFontDataUrl } from "./helpers.ts";
 
 const fixture = JSON.parse(readFileSync(new URL("../../test-fixtures/oklch.json", import.meta.url), "utf8"));
 const vectors: { name: string; l: number; c: number; h: number; hex: string }[] =
@@ -79,7 +79,7 @@ test("DOCX and PDF render strong spans with the accent color", async () => {
   assert.match(xml, /safe &lt;tag&gt;&amp;/);
   assert.match(xml, /unmatched \*\*open/);
   const bytes = await formatContent(source, ".md", ".pdf", { colorScheme });
-  const loading = getDocument({ data: new Uint8Array(bytes) });
+  const loading = getDocument({ data: new Uint8Array(bytes), standardFontDataUrl });
   const pdf = await loading.promise;
   try {
     const page = await pdf.getPage(1);
@@ -111,7 +111,7 @@ test("PDF does not interpret strong delimiters across an imported line break", a
   const bytes = await formatContent(source, ".docx", ".pdf", {
     colorScheme: { name: "custom", text: "#111111", heading: "#222222", accent: "#336699" },
   });
-  const loading = getDocument({ data: new Uint8Array(bytes) });
+  const loading = getDocument({ data: new Uint8Array(bytes), standardFontDataUrl });
   try {
     const page = await (await loading.promise).getPage(1);
     const ops = await page.getOperatorList();
@@ -126,7 +126,7 @@ test("PDF does not interpret strong delimiters across an imported line break", a
 test("PDF preserves existing trimming of Unicode whitespace around imported text", async () => {
   const source = docx("<w:p><w:r><w:t>\u00a0hello\u00a0</w:t></w:r></w:p>");
   const bytes = await formatContent(source, ".docx", ".pdf");
-  const loading = getDocument({ data: new Uint8Array(bytes) });
+  const loading = getDocument({ data: new Uint8Array(bytes), standardFontDataUrl });
   try {
     const text = (await (await (await loading.promise).getPage(1)).getTextContent()).items
       .map((item) => "str" in item ? item.str : "").join("");
@@ -141,7 +141,7 @@ test("PDF preserves strong spans and spaces across wrapped pages", async () => {
   const bytes = await formatContent(source, ".md", ".pdf", {
     colorScheme: { name: "custom", text: "#111111", heading: "#222222", accent: "#336699" },
   });
-  const loading = getDocument({ data: new Uint8Array(bytes) });
+  const loading = getDocument({ data: new Uint8Array(bytes), standardFontDataUrl });
   try {
     const pdf = await loading.promise;
     assert.ok(pdf.numPages > 1);
@@ -191,7 +191,7 @@ test("DOCX and every PDF page use the selected background", async () => {
     else assert.match(xml, /<w:background w:color="123456"\/>/);
 
     const bytes = await formatContent(source, ".md", ".pdf", { colorScheme });
-    const loading = getDocument({ data: new Uint8Array(bytes) });
+    const loading = getDocument({ data: new Uint8Array(bytes), standardFontDataUrl });
     const pdf = await loading.promise;
     try {
       assert.ok(pdf.numPages > 1);

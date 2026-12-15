@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import { DocumentParseError, ResourceLimitError } from "../errors.ts";
 import { checkTextSize } from "../limits.ts";
 import { importOptional } from "../optional.ts";
@@ -26,6 +28,12 @@ export async function readPdf(data: Uint8Array, limits?: ResourceLimits | null):
     "Reading PDF",
     "pdfjs-dist",
   );
+  const standardFontDataUrl = fileURLToPath(
+    new URL(
+      "../../standard_fonts/",
+      import.meta.resolve("pdfjs-dist/legacy/build/pdf.mjs"),
+    ),
+  );
 
   // isEvalSupported only exists in pdfjs-dist 5.x; it is disabled there to avoid dynamic code evaluation.
   const parameters = {
@@ -33,6 +41,7 @@ export async function readPdf(data: Uint8Array, limits?: ResourceLimits | null):
     isEvalSupported: false,
     disableFontFace: true,
     useSystemFonts: false,
+    standardFontDataUrl,
     enableXfa: false,
     verbosity: 0,
   };
