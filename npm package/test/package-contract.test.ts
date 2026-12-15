@@ -7,17 +7,18 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const packageRoot = fileURLToPath(new URL("../", import.meta.url));
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+const npmCli = process.env.npm_execpath;
 
 test("the packed package exposes the supported consumer API and CLI", async () => {
+  assert.ok(npmCli, "npm_execpath must identify the npm CLI during npm test");
   const temporary = await mkdtemp(join(tmpdir(), "api-format-fix-package-"));
   try {
     const { version } = JSON.parse(
       await readFile(join(packageRoot, "package.json"), "utf8"),
     ) as { version: string };
     const packed = spawnSync(
-      npm,
-      ["pack", "--json", "--pack-destination", temporary],
+      process.execPath,
+      [npmCli, "pack", "--json", "--pack-destination", temporary],
       { cwd: packageRoot, encoding: "utf8" },
     );
     assert.equal(packed.status, 0, packed.stderr);
@@ -28,8 +29,9 @@ test("the packed package exposes the supported consumer API and CLI", async () =
 
     await writeFile(join(temporary, "package.json"), '{"private":true}\n');
     const install = spawnSync(
-      npm,
+      process.execPath,
       [
+        npmCli,
         "install",
         "--no-audit",
         "--no-fund",
@@ -82,10 +84,14 @@ test("the packed package exposes the supported consumer API and CLI", async () =
     );
     assert.equal(contract.status, 0, contract.stderr);
 
-    const cli = spawnSync(npm, ["exec", "--", "api-format-fix", "--version"], {
-      cwd: temporary,
-      encoding: "utf8",
-    });
+    const cli = spawnSync(
+      process.execPath,
+      [npmCli, "exec", "--", "api-format-fix", "--version"],
+      {
+        cwd: temporary,
+        encoding: "utf8",
+      },
+    );
     assert.equal(cli.status, 0, cli.stderr);
     assert.equal(cli.stdout.trim(), `api-format-fix ${version}`);
   } finally {
