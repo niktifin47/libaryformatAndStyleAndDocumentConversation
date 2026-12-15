@@ -55,38 +55,44 @@ The check compares source versions to the latest release heading; it does not
 validate Git tags, require a version to be published, or change the release
 workflow. npm publication remains separate from the GitHub/PyPI release.
 
-For the first coordinated Python/Android release, the owner chose the same
-version for both. The exact version, tag, and commit require separate approval.
-This decision does not change the current versions or publishing workflows.
+No version-alignment policy has been decided. Keep the current Python `0.3.0`
+and Maven `0.1` values unchanged until a separate release-version decision.
+Coordinated releases take independent, explicit Python and Maven versions; the
+Python tag is `v<Python version>`.
 
 ### Coordinated release preflight
 
-The planned manual coordinated release accepts only stable `X.Y.Z` versions,
-with the same version for Python and Android and a `vX.Y.Z` tag. After the owner
-approves the exact version, tag, and full commit SHA, use a clean checkout and a
-local tag pointing to that commit. Update the existing Python/npm version mirrors
-and the Android Maven coordinate together in that release commit. Do not push
-the tag merely to run this check: the existing `v*` workflow publishes to PyPI.
+The [manual coordinator](.github/workflows/coordinated-release.yml) accepts
+stable Python `X.Y.Z` and Maven `X.Y` or `X.Y.Z` versions from a clean checkout.
+It requires the dispatch ref and full approved SHA to match, plus an existing
+`v<Python version>` tag pointing to that exact SHA. It verifies all required
+checks on that commit before building or publishing. A tag push alone does not
+publish.
 
 Before asserting that a version is unused, review PyPI's publication and deleted
 file history and the Central Portal's staged, failed, and published deployments.
 A public 404 cannot establish that a version or filename was never used. If
 either history is unknown, stop rather than passing the confirmation flags.
-After both reviews, replace the placeholders and run from the repository root:
+For an initial release, provide both unused-version confirmations. For a retry,
+select the appropriate resume input; the workflow reconciles exact artifact
+hashes and does not blindly republish.
 
 ```shell
-python scripts/check_coordinated_release.py --approved-commit COMMIT_SHA --tag vX.Y.Z --python-version X.Y.Z --maven-version X.Y.Z --confirm-pypi-unused --confirm-maven-unused
+python scripts/check_coordinated_release.py --approved-commit FULL_COMMIT_SHA --tag V_PYTHON_VERSION_TAG --python-version PYTHON_VERSION --maven-version MAVEN_VERSION --confirm-pypi-unused --confirm-maven-unused
 ```
 
+The source mirror check `python scripts/check_release_versions.py` ensures
+Python, npm, and changelog versions agree; Maven remains independently
+versioned.
+
 The preflight checks committed source metadata, the local tag and checkout, the
-public PyPI index and version API, and Maven metadata, the version directory,
-and expected artifact paths. It requires one unambiguous literal Maven
-coordinates declaration. Registry errors fail the check. It cannot verify the
-approver's identity, private or deleted registry history, built artifact metadata,
-remote tag state, or later changes. Repeat the checks immediately before release
-and verify built artifacts separately. This command is not wired into either
-publishing workflow and is not release approval; the existing workflows retain
-their current behavior.
+public PyPI and Maven registries, and the exact-SHA CI, CodeQL, Android, and
+coverage results. Separate artifact validation verifies the generated Maven
+metadata, files, local consumer, signatures, and checksums. Registry errors,
+missing checks, and unknown outcomes block publication. The readiness variables
+for protected environments and PyPI trust remain an owner-controlled
+prerequisite; roadmap approval alone does not configure them or authorize a
+live release.
 
 ## Android Maven Central releases
 
@@ -98,26 +104,36 @@ on a supported keyserver. Configure repository Actions secrets named
 `MAVENCENTRALUSERNAME`, `MAVENCENTRALPASSWORD`, `MAVENSIGNINGKEY` (the complete
 armored private key), and `MAVENSIGNINGPASSWORD`. Never commit these values.
 
-After review and required CI pass on `main`, manually run the **Publish Android
-to Maven Central** workflow on `main`. It tests, lints, builds, signs, uploads,
-and requests publication. Check the Central Portal deployment status and verify
-the released coordinates with an Android consumer. This workflow does not
-create a GitHub Release or publish Python/npm packages.
+After review and required CI pass on `main`, manually dispatch the
+**Coordinated Maven and PyPI release** workflow. It requires the exact `main`
+SHA, an existing `v<Python version>` tag pointing to that SHA, and separate
+explicit Python and Maven versions. The Android artifact build, signature
+checks, and local Maven consumer run without publishing credentials; a separate
+protected job signs and uploads the verified artifact set, then records
+Central's deployment ID, state, and hashes.
 
-The publishing step rejects missing credential values before Gradle can upload;
-it does not validate token authorization, expiration, or the signing key.
-Confirm those separately before dispatch and stop if their status is unknown.
-Secrets are scoped to that step, but build and publish still share a job. The
-workflow has no protected GitHub environment, so its manual trigger and branch
-check are not a required-reviewer approval gate. Environment protections and
-separate job isolation require an explicitly approved follow-up.
+The workflow's `publish_approved` input defaults to `false`. A live publish
+also requires the `maven-central` and `pypi` environments and the repository
+variables `MAVEN_CENTRAL_ENVIRONMENT_READY=true` and
+`PYPI_TRUSTED_PUBLISHER_READY=true`. Set those readiness variables only after
+an owner verifies the environments' required reviewers and branch/tag policy,
+the exact PyPI trusted-publisher identity, and credential authorization. The
+publisher jobs fail closed until the external configuration is approved. No
+settings or secrets are changed by the workflow code itself.
+
+The pre-upload credential check rejects missing values without printing them.
+It does not prove that tokens are authorized, unexpired, or associated with the
+verified namespace. The signing step also requires the public key to be
+available from the configured keyserver and verifies each detached signature
+before the Central upload. Stop if any credential, namespace, or key state is
+unknown.
 
 For PyPI, verify the existing trusted publisher in PyPI's project settings
 matches the GitHub owner and current canonical repository name, the workflow
-filename `release.yml`, and the `pypi` environment. A GitHub workflow file or
-an earlier successful release does not prove that the current PyPI-side trust
-configuration is correct. Do not change registry or environment settings
-without separate owner approval.
+filename `coordinated-release.yml`, and the `pypi` environment. A GitHub
+workflow file or an earlier successful release does not prove that the current
+PyPI-side trust configuration is correct. Do not change registry or
+environment settings without separate owner approval.
 
 ### Credential rotation and signature verification
 
@@ -142,23 +158,26 @@ upload a release merely to test credentials or perform a rotation.
 
 ## Release workflow permissions
 
-The [tag-triggered release workflow](.github/workflows/release.yml) defaults to
-`contents: read`. Keep elevated permissions confined to the `publish` job:
+The reusable [release artifact builder](.github/workflows/release.yml) defaults
+to `contents: read` and has no publishing permissions. The coordinating
+[manual workflow](.github/workflows/coordinated-release.yml) also defaults to
+read-only permissions and keeps publishing scopes on their individual jobs:
 
 | Jobs | Configured permissions | Required for |
 | --- | --- | --- |
-| `python-distributions`, `windows-app` | `contents: read` (inherited) | [Checking out the release tag](https://github.com/actions/checkout/blob/fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09/README.md#recommended-permissions). |
-| `publish` | `contents: write`, `id-token: write`, `attestations: write` | [Creating the GitHub Release and attaching assets](https://github.com/softprops/action-gh-release/blob/3bb12739c298aeb8a4eeaf626c5b8d85266b0e65/README.md#permissions), [PyPI Trusted Publishing](https://github.com/pypa/gh-action-pypi-publish/blob/7245906fb61fa33a13554f9d5fb856fe61758086/README.md#trusted-publishing) in the `pypi` environment, and [signing and storing build provenance](https://github.com/actions/attest/blob/1e69f48acb82d1966a394da916b4c1698aa569d6/README.md#usage). |
+| `python-distributions`, `windows-app`, Android artifact preparation, and Maven publisher | `contents: read`; Maven secrets are only exposed to publisher steps | Checking out the exact approved SHA and transferring same-run artifacts. |
+| `publish-pypi` | `contents: read`, `id-token: write`, `attestations: write` | [PyPI Trusted Publishing](https://github.com/pypa/gh-action-pypi-publish/blob/7245906fb61fa33a13554f9d5fb856fe61758086/README.md#trusted-publishing) in the `pypi` environment and [attesting the wheel and Windows ZIP](https://github.com/actions/attest/blob/1e69f48acb82d1966a394da916b4c1698aa569d6/README.md#usage). |
+| `create-github-release` | `contents: write` | [Creating the GitHub Release and attaching verified assets](https://github.com/softprops/action-gh-release/blob/3bb12739c298aeb8a4eeaf626c5b8d85266b0e65/README.md#permissions). |
 
-The `publish` job's permission block replaces the workflow default; permissions
-apply to the whole job, not to individual steps. Artifacts are transferred
+Each job-level permission block replaces the workflow default. Build and
+consumer jobs receive no registry credentials. Artifacts are transferred
 [within the same run](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/README.md),
 so the workflow does not grant an `actions` scope.
 
-Attest the wheels and Windows ZIP in separate steps after downloading them and
-before publishing. This signs the files that will be published and stops the
-release if either subject is missing or attestation fails. No registry storage
-record permissions are needed for these file attestations.
+Attest the wheel and Windows ZIP in separate required steps after downloading
+them and before PyPI publication. The release fails if either subject is
+missing or attestation fails. No registry storage record permissions are
+needed for these file attestations.
 
 The [workflow at the v0.2.0 release commit](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/blob/e56cf4729689ca1737519cc25987e6632654768a/.github/workflows/release.yml)
 used the same build and publish permissions before `attestations: write` was
@@ -474,21 +493,32 @@ OS/version matrix and uploads coverage and test diagnostics on failure.
   the build still fails. Future Android unit tests inherit full
   exception/cause/stack-trace logging.
 
-Tagged releases attach Python distributions, a Windows CLI ZIP, SBOMs, checksums,
-and generated Winget manifests. Winget publication requires submitting the
-generated manifests to Microsoft's `winget-pkgs` repository.
+Coordinated releases attach Python distributions, a Windows CLI ZIP, SBOMs,
+checksums, and generated Winget manifests. Winget publication requires
+submitting the generated manifests to Microsoft's `winget-pkgs` repository.
 
 ## GitHub and PyPI release checklist
 
-Get repository-owner approval for the exact tag and commit before releasing.
-Verify the reviewed tag with `python scripts/check_release_versions.py`, then
-confirm that the CI, CodeQL, package, and platform checks for that commit pass.
-The version check proves only that the changelog and source metadata agree; it
-does not prove that a tag is published or that a package version is available.
+Get repository-owner approval for the exact commit, tag, and separate Python
+and Maven versions before publishing. The manual
+**Coordinated Maven and PyPI release** workflow runs from `main`, requires the
+tag to point to that exact SHA, and checks CI, CodeQL, Android coverage/build/
+lint, and documentation checks on the same commit. `python
+scripts/check_release_versions.py` verifies Python/npm/changelog consistency;
+the coordinated preflight also checks the Android version in the commit and
+rejects reused registry versions unless an explicitly selected resume path
+later reconciles exact artifact hashes.
 
-For the `v0.3.0` release, the S01 audit compared the published asset inventory
-with the tag-triggered [release workflow](.github/workflows/release.yml). The
-expected GitHub Release families were present:
+The `publish_approved` dispatch input defaults to `false`. A public publish is
+blocked until owner-controlled `maven-central` and `pypi` protections and the
+PyPI trusted-publisher identity have been verified and the readiness variables
+`MAVEN_CENTRAL_ENVIRONMENT_READY` and `PYPI_TRUSTED_PUBLISHER_READY` are set by
+an authorized administrator. A tag push alone never publishes.
+
+For the historical `v0.3.0` release, the S01 audit compared the published
+asset inventory with the then tag-triggered
+[release workflow](.github/workflows/release.yml). The expected GitHub Release
+families were present:
 
 | Output | S01 inventory decision |
 | --- | --- |
@@ -507,8 +537,8 @@ attestation verification, SBOM contents, reproducibility, npm package contents
 and provenance, WinGet validation, and Android distribution demand remain
 separate Objective S checks. Existing release-contract coverage includes
 `test_release_sboms.py`, `test_release_attests_each_download_before_publishing`,
-and `test_release_attestation_permission_is_scoped_to_publish`; rerun the full
-Python validation commands before merging a release-related change.
+and `test_release_artifact_permissions_are_scoped_to_publishing_jobs`; rerun the
+full Python validation commands before merging a release-related change.
 
 The S11 review downloaded the three WinGet manifests attached to `v0.3.0`.
 Each parsed and passed Microsoft's
@@ -559,9 +589,8 @@ Windows ZIP artifacts.
 
 ## Release attestation verification
 
-Download the wheel and Windows ZIP for a published tag, then verify each subject
-against the exact repository, release workflow, tag ref, and hosted-runner
-policy:
+For a historical tag-triggered release, download the wheel and Windows ZIP and
+verify each subject against the release workflow and tag ref:
 
 ```shell
 gh release download v0.3.0 \
@@ -571,6 +600,10 @@ gh release download v0.3.0 \
 python "Linux_MacOs_Windows support/scripts/verify_release_attestations.py" . \
   --version 0.3.0 --tag v0.3.0
 ```
+
+For a coordinated release, also pass `--commit FULL_APPROVED_COMMIT`; the
+verifier requires the `coordinated-release.yml` signer, `refs/heads/main`, and
+that exact source digest.
 
 The S04 check verified both `v0.3.0` subjects successfully. It treats PyPI's
 `.publish.attestation` files as separate evidence and does not substitute them
@@ -685,7 +718,9 @@ Keep `${{ ... }}` expressions out of `run:` script bodies, even inside shell
 quotes: GitHub substitutes the expression before the shell parses the script.
 Set values in the step's `env:` block and pass quoted variable expansions as
 data. Do not evaluate those values as shell code. The
-[release workflow](.github/workflows/release.yml) passes the tag name this way.
+[coordinated workflow](.github/workflows/coordinated-release.yml) passes the
+release tag and version inputs this way; the reusable release builder checks
+out only the approved commit.
 For structured event data, read `GITHUB_EVENT_PATH` as JSON, as the
 [merge-record helper](scripts/create_merged_pr_record.py) does.
 

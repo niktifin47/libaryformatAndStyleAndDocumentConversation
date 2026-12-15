@@ -6,8 +6,10 @@ import subprocess
 from pathlib import Path
 
 DEFAULT_REPOSITORY = "niktifin47/libaryformatAndStyleAndDocumentConversation"
-WORKFLOW = ".github/workflows/release.yml"
+WORKFLOW = ".github/workflows/coordinated-release.yml"
+HISTORICAL_WORKFLOW = ".github/workflows/release.yml"
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z][0-9A-Za-z.+-]*)?")
+COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
 def release_artifacts(download_dir: Path, version: str) -> tuple[Path, Path]:
@@ -21,8 +23,22 @@ def release_artifacts(download_dir: Path, version: str) -> tuple[Path, Path]:
     return wheel, windows_zip
 
 
-def verification_command(artifact: Path, repository: str, tag: str) -> list[str]:
-    return [
+def verification_command(
+    artifact: Path,
+    repository: str,
+    tag: str,
+    *,
+    commit: str | None = None,
+    workflow: str | None = None,
+    source_ref: str | None = None,
+) -> list[str]:
+    if commit is not None and COMMIT.fullmatch(commit) is None:
+        raise ValueError("Attestation source must be a full 40-character commit SHA")
+    signer_workflow = workflow or (WORKFLOW if commit else HISTORICAL_WORKFLOW)
+    expected_source_ref = source_ref or (
+        "refs/heads/main" if commit else f"refs/tags/{tag}"
+    )
+    command = [
         "gh",
         "attestation",
         "verify",
@@ -30,11 +46,14 @@ def verification_command(artifact: Path, repository: str, tag: str) -> list[str]
         "--repo",
         repository,
         "--signer-workflow",
-        f"{repository}/{WORKFLOW}",
+        f"{repository}/{signer_workflow}",
         "--source-ref",
-        f"refs/tags/{tag}",
+        expected_source_ref,
         "--deny-self-hosted-runners",
     ]
+    if commit is not None:
+        command.extend(["--source-digest", commit])
+    return command
 
 
 def run_verification(command: list[str], artifact: Path) -> None:
@@ -50,11 +69,32 @@ def run_verification(command: list[str], artifact: Path) -> None:
     print(f"{artifact.name}: attestation verified")
 
 
-def verify(download_dir: Path, version: str, tag: str, repository: str) -> None:
+def verify(
+    download_dir: Path,
+    version: str,
+    tag: str,
+    repository: str,
+    *,
+    commit: str | None = None,
+    workflow: str | None = None,
+    source_ref: str | None = None,
+) -> None:
     if tag != f"v{version}":
         raise ValueError(f"Tag {tag!r} does not match release version {version!r}")
+    if commit is not None and COMMIT.fullmatch(commit) is None:
+        raise ValueError("Attestation source must be a full 40-character commit SHA")
     for artifact in release_artifacts(download_dir, version):
-        run_verification(verification_command(artifact, repository, tag), artifact)
+        run_verification(
+            verification_command(
+                artifact,
+                repository,
+                tag,
+                commit=commit,
+                workflow=workflow,
+                source_ref=source_ref,
+            ),
+            artifact,
+        )
 
 
 def main() -> None:
@@ -64,9 +104,20 @@ def main() -> None:
     parser.add_argument("download_dir", type=Path, help="Directory containing downloaded assets")
     parser.add_argument("--version", required=True, help="Release version without the leading v")
     parser.add_argument("--tag", required=True, help="Expected release tag")
+    parser.add_argument("--commit", help="Exact source commit for coordinated releases")
+    parser.add_argument("--workflow", help="Signer workflow path for historical verification")
+    parser.add_argument("--source-ref", help="Expected source Git ref")
     parser.add_argument("--repo", default=DEFAULT_REPOSITORY, help="GitHub repository owner/name")
     args = parser.parse_args()
-    verify(args.download_dir, args.version, args.tag, args.repo)
+    verify(
+        args.download_dir,
+        args.version,
+        args.tag,
+        args.repo,
+        commit=args.commit,
+        workflow=args.workflow,
+        source_ref=args.source_ref,
+    )
 
 
 if __name__ == "__main__":

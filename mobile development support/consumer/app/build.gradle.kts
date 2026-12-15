@@ -28,8 +28,14 @@ kotlin {
     jvmToolchain(17)
 }
 
+val releaseMavenVersion = providers.gradleProperty("releaseMavenVersion").orNull
+
 dependencies {
-    implementation(project(":api-format-fix"))
+    if (releaseMavenVersion == null) {
+        implementation(project(":api-format-fix"))
+    } else {
+        implementation("io.github.niktifin47:LFASADC-android:$releaseMavenVersion")
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")
 }

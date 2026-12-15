@@ -25,8 +25,10 @@ not independently verified by the public repository check.
 
 Keep these states distinct when assessing a release:
 
-- **Configured:** The Gradle publication and manual GitHub workflow exist.
-  This does not verify namespace ownership or prove an upload occurred.
+- **Configured:** The Gradle publication, coordinated manual workflow, and
+  artifact-validation path exist. This does not verify namespace ownership or
+  prove an upload occurred. Publishing remains blocked until the protected
+  environments and readiness settings are independently approved.
 - **Staged:** A deployment appears in the Central Portal but has not been
   published. It may still be validating or awaiting action.
 - **Published:** The Central Portal reports the deployment as published.
@@ -36,8 +38,11 @@ Keep these states distinct when assessing a release:
 
 Before a release, confirm namespace verification and any deployment status in
 the Central Portal. A public 404 does not prove that no deployment exists. Do
-not include credentials or private keys in the record. The Android publication
-configuration includes a sources JAR (`SourcesJar.Sources()`) in
+not include credentials or private keys in the record. The coordinator accepts
+separate Python and Maven versions and checks a full commit SHA plus an existing
+Python release tag pointing at that SHA; pushing a tag alone does not publish.
+The Android publication configuration includes a sources JAR
+(`SourcesJar.Sources()`) in
 [build.gradle.kts](../mobile%20development%20support/android/build.gradle.kts).
 Local source inclusion also remains supported regardless of a future Maven
 release. The S12 demand review found no external issue request to change that

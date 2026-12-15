@@ -13,7 +13,10 @@ from xml.etree import ElementTree
 
 from check_release_versions import check as check_source_versions
 
-STABLE_VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+PYTHON_VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+MAVEN_VERSION = re.compile(
+    r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}"
+)
 COMMIT = re.compile(r"[0-9a-f]{40}")
 COORDINATES = re.compile(
     r'(?m)^[ \t]*coordinates\([ \t]*"([^"\\]+)"[ \t]*,'
@@ -105,8 +108,13 @@ def pypi_release_key(version: str) -> tuple[str, ...] | None:
 
 
 def require_stable_version(version: str) -> None:
-    if not isinstance(version, str) or STABLE_VERSION.fullmatch(version) is None:
-        raise ValueError("Coordinated releases require stable X.Y.Z versions")
+    if not isinstance(version, str) or PYTHON_VERSION.fullmatch(version) is None:
+        raise ValueError("Python releases require stable X.Y.Z versions")
+
+
+def require_maven_version(version: str) -> None:
+    if not isinstance(version, str) or MAVEN_VERSION.fullmatch(version) is None:
+        raise ValueError("Maven releases require stable X.Y or X.Y.Z versions")
 
 
 def public_resource_exists(url: str, registry: str) -> bool:
@@ -174,7 +182,7 @@ def pypi_version_exists(version: str) -> bool:
 
 
 def maven_version_exists(version: str) -> bool:
-    require_stable_version(version)
+    require_maven_version(version)
     directory = MAVEN_DIRECTORY.format(version=version)
     artifact = f"LFASADC-android-{version}"
     paths = (
@@ -221,18 +229,18 @@ def check(
     maven_version: str,
     confirm_pypi_unused: bool,
     confirm_maven_unused: bool,
+    skip_pypi_registry_check: bool = False,
+    skip_maven_registry_check: bool = False,
 ) -> None:
     if not isinstance(approved_commit, str) or COMMIT.fullmatch(approved_commit) is None:
         raise ValueError("Approval must name a full commit SHA, not a branch")
     require_stable_version(python_version)
-    require_stable_version(maven_version)
-    if python_version != maven_version:
-        raise ValueError("Python and Maven versions must match")
+    require_maven_version(maven_version)
     if tag != f"v{python_version}":
         raise ValueError(f"Release tag must be v{python_version}")
-    if confirm_pypi_unused is not True:
+    if not skip_pypi_registry_check and confirm_pypi_unused is not True:
         raise ValueError("PyPI version history must be confirmed unused")
-    if confirm_maven_unused is not True:
+    if not skip_maven_registry_check and confirm_maven_unused is not True:
         raise ValueError("Maven deployment history must be confirmed unused")
 
     head = git(root, "rev-parse", "--verify", "HEAD^{commit}").strip()
@@ -249,9 +257,9 @@ def check(
         raise ValueError(f"Python source version {source_python!r} does not match the approval")
     if source_maven != maven_version:
         raise ValueError(f"Maven source version {source_maven!r} does not match the approval")
-    if pypi_version_exists(python_version):
+    if not skip_pypi_registry_check and pypi_version_exists(python_version):
         raise ValueError(f"PyPI already contains version {python_version}")
-    if maven_version_exists(maven_version):
+    if not skip_maven_registry_check and maven_version_exists(maven_version):
         raise ValueError(f"Maven Central already contains version {maven_version}")
 
 
@@ -263,6 +271,8 @@ def main() -> int:
     parser.add_argument("--maven-version", required=True)
     parser.add_argument("--confirm-pypi-unused", action="store_true")
     parser.add_argument("--confirm-maven-unused", action="store_true")
+    parser.add_argument("--skip-pypi-registry-check", action="store_true")
+    parser.add_argument("--skip-maven-registry-check", action="store_true")
     args = parser.parse_args()
     try:
         check(
@@ -273,6 +283,8 @@ def main() -> int:
             maven_version=args.maven_version,
             confirm_pypi_unused=args.confirm_pypi_unused,
             confirm_maven_unused=args.confirm_maven_unused,
+            skip_pypi_registry_check=args.skip_pypi_registry_check,
+            skip_maven_registry_check=args.skip_maven_registry_check,
         )
     except (OSError, ValueError, SyntaxError) as error:
         print(f"Coordinated release check failed: {error}", file=sys.stderr)

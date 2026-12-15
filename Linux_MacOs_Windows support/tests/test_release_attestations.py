@@ -50,9 +50,46 @@ def test_verification_command_enforces_release_identity(tmp_path):
     ]
 
 
+def test_coordinated_verification_binds_to_exact_main_commit(tmp_path):
+    commit = "a" * 40
+    command = attestations.verification_command(
+        tmp_path / "artifact.whl",
+        "owner/repository",
+        "v1.2.3",
+        commit=commit,
+    )
+
+    assert command == [
+        "gh",
+        "attestation",
+        "verify",
+        str(tmp_path / "artifact.whl"),
+        "--repo",
+        "owner/repository",
+        "--signer-workflow",
+        "owner/repository/.github/workflows/coordinated-release.yml",
+        "--source-ref",
+        "refs/heads/main",
+        "--deny-self-hosted-runners",
+        "--source-digest",
+        commit,
+    ]
+
+
 def test_verify_rejects_mismatched_tag_before_reading_assets(tmp_path):
     with pytest.raises(ValueError, match="does not match release version"):
         attestations.verify(tmp_path, "1.2.3", "v1.2.4", "owner/repository")
+
+
+def test_verify_rejects_invalid_source_commit_before_reading_assets(tmp_path):
+    with pytest.raises(ValueError, match="full 40-character commit SHA"):
+        attestations.verify(
+            tmp_path,
+            "1.2.3",
+            "v1.2.3",
+            "owner/repository",
+            commit="main",
+        )
 
 
 def test_verify_checks_both_attested_subjects(tmp_path, monkeypatch):
@@ -68,12 +105,24 @@ def test_verify_checks_both_attested_subjects(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", run)
 
-    attestations.verify(tmp_path, "1.2.3", "v1.2.3", "owner/repository")
+    attestations.verify(
+        tmp_path,
+        "1.2.3",
+        "v1.2.3",
+        "owner/repository",
+        commit="b" * 40,
+    )
 
     assert [Path(command[3]).name for command, _ in commands] == [
         wheel.name,
         windows_zip.name,
     ]
+    assert all(
+        "--source-digest" in command
+        and "b" * 40 in command
+        and "refs/heads/main" in command
+        for command, _ in commands
+    )
     assert all(kwargs == {
         "capture_output": True,
         "text": True,
@@ -120,8 +169,15 @@ def test_main_passes_cli_inputs_to_verifier(monkeypatch, tmp_path):
             "owner/repository",
         ],
     )
-    monkeypatch.setattr(attestations, "verify", lambda *args: calls.append(args))
+    monkeypatch.setattr(
+        attestations,
+        "verify",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
 
     attestations.main()
 
-    assert calls == [(tmp_path, "1.2.3", "v1.2.3", "owner/repository")]
+    assert calls == [(
+        (tmp_path, "1.2.3", "v1.2.3", "owner/repository"),
+        {"commit": None, "workflow": None, "source_ref": None},
+    )]
