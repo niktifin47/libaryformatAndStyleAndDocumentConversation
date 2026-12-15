@@ -13,7 +13,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class ConsumerIntegrationTest {
     @Test
-    fun localModuleConvertsDocumentsWithTransitivePdfDependency() {
+    fun consumerConvertsDocumentsWithTransitivePdfDependency() {
         val context = RuntimeEnvironment.getApplication()
         val source = "# Consumer\n\nA local-module conversion."
         val docx = ApiFormatFix.formatContent(context, source, "md", "docx")

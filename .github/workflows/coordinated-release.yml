@@ -1,0 +1,384 @@
+name: Coordinated Maven and PyPI release
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: Full commit SHA receiving successful release checks
+        required: true
+        type: string
+      release_tag:
+        description: Existing v<python_version> tag pointing to the approved commit
+        required: true
+        type: string
+      python_version:
+        description: Exact Python distribution version at the approved commit
+        required: true
+        type: string
+      maven_version:
+        description: Exact Android Maven artifact version at the approved commit
+        required: true
+        type: string
+      confirm_pypi_unused:
+        description: Confirm this PyPI version has not been used for a different build
+        required: true
+        type: boolean
+        default: false
+      confirm_maven_unused:
+        description: Confirm this Maven version has not been deployed before
+        required: true
+        type: boolean
+        default: false
+      resume_pypi:
+        description: Reconcile an earlier PyPI attempt by comparing exact artifact hashes
+        required: true
+        type: boolean
+        default: false
+      central_deployment_id:
+        description: Existing Central deployment ID when resuming an earlier attempt
+        required: false
+        type: string
+      publish_approved:
+        description: Explicitly authorize this exact Maven and PyPI publication
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: coordinated-release-${{ inputs.approved_commit }}-${{ inputs.python_version }}-${{ inputs.maven_version }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Validate release approval, policy, and registry readiness
+        env:
+          CURRENT_REF: ${{ github.ref }}
+          CURRENT_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          MAVEN_VERSION: ${{ inputs.maven_version }}
+          CONFIRM_PYPI_UNUSED: ${{ inputs.confirm_pypi_unused }}
+          CONFIRM_MAVEN_UNUSED: ${{ inputs.confirm_maven_unused }}
+          RESUME_PYPI: ${{ inputs.resume_pypi }}
+          CENTRAL_DEPLOYMENT_ID: ${{ inputs.central_deployment_id }}
+          PUBLISH_APPROVED: ${{ inputs.publish_approved }}
+          MAVEN_CENTRAL_ENVIRONMENT_READY: ${{ vars.MAVEN_CENTRAL_ENVIRONMENT_READY }}
+          PYPI_TRUSTED_PUBLISHER_READY: ${{ vars.PYPI_TRUSTED_PUBLISHER_READY }}
+        run: |
+          if [ "$CURRENT_REF" != "refs/heads/main" ]; then
+            echo "::error::Coordinated releases must be dispatched from main."
+            exit 1
+          fi
+          if [ "$APPROVED_COMMIT" != "$CURRENT_SHA" ]; then
+            echo "::error::The approved SHA must equal the exact workflow-dispatch commit."
+            exit 1
+          fi
+          if [ "$PUBLISH_APPROVED" = "true" ]; then
+            if [ "$MAVEN_CENTRAL_ENVIRONMENT_READY" != "true" ] ||
+              [ "$PYPI_TRUSTED_PUBLISHER_READY" != "true" ]; then
+              echo "::error::Publisher environment and PyPI trust readiness have not been approved."
+              exit 1
+            fi
+          elif [ "$RESUME_PYPI" = "true" ] || [ -n "$CENTRAL_DEPLOYMENT_ID" ]; then
+            echo "::error::Registry resume inputs require explicit publication approval."
+            exit 1
+          fi
+
+          python3 scripts/check_release_versions.py
+          if git diff-tree --root --no-commit-id --name-only -r -m "$APPROVED_COMMIT" |
+            grep -Eq '^mobile development support/(android/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle/|gradle\.properties$)'; then
+            python3 scripts/check_release_checks.py --require-android-codeql
+          else
+            python3 scripts/check_release_checks.py
+          fi
+
+          arguments=(
+            --approved-commit "$APPROVED_COMMIT"
+            --tag "$RELEASE_TAG"
+            --python-version "$PYTHON_VERSION"
+            --maven-version "$MAVEN_VERSION"
+          )
+          if [ "$PUBLISH_APPROVED" != "true" ]; then
+            arguments+=(--skip-pypi-registry-check --skip-maven-registry-check)
+          else
+            if [ "$RESUME_PYPI" = "true" ]; then
+              arguments+=(--skip-pypi-registry-check)
+            elif [ "$CONFIRM_PYPI_UNUSED" = "true" ]; then
+              arguments+=(--confirm-pypi-unused)
+            else
+              echo "::error::Confirm an unused PyPI version or select exact-hash resume."
+              exit 1
+            fi
+            if [ -n "$CENTRAL_DEPLOYMENT_ID" ]; then
+              arguments+=(--skip-maven-registry-check)
+            elif [ "$CONFIRM_MAVEN_UNUSED" = "true" ]; then
+              arguments+=(--confirm-maven-unused)
+            else
+              echo "::error::Confirm an unused Maven version or provide its deployment ID."
+              exit 1
+            fi
+          fi
+          python3 scripts/check_coordinated_release.py "${arguments[@]}"
+
+  python-artifacts:
+    needs: preflight
+    uses: ./.github/workflows/release.yml
+    with:
+      approved_commit: ${{ inputs.approved_commit }}
+    permissions:
+      contents: read
+
+  android-artifacts:
+    needs: preflight
+    uses: ./.github/workflows/android-maven-publish.yml
+    with:
+      approved_commit: ${{ inputs.approved_commit }}
+      maven_version: ${{ inputs.maven_version }}
+    permissions:
+      contents: read
+
+  publish-maven:
+    needs: [preflight, android-artifacts]
+    if: ${{ inputs.publish_approved == true && vars.MAVEN_CENTRAL_ENVIRONMENT_READY == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: maven-central
+      url: https://central.sonatype.com/publishing/deployments
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-release-artifacts
+          path: release-assets/maven
+      - name: Revalidate the release tag before publishing
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python scripts/check_release_tag.py --commit "$APPROVED_COMMIT" --tag "$RELEASE_TAG"
+      - name: Reject missing Maven credentials before signing or upload
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVENCENTRALUSERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVENCENTRALPASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVENSIGNINGKEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVENSIGNINGPASSWORD }}
+        run: python scripts/check_maven_credentials.py
+      - name: Sign artifacts and verify against the public key
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVENSIGNINGKEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVENSIGNINGPASSWORD }}
+          MAVEN_VERSION: ${{ inputs.maven_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: |
+          python scripts/sign_maven_artifacts.py \
+            --release-dir release-assets/maven \
+            --version "$MAVEN_VERSION" \
+            --commit "$APPROVED_COMMIT"
+      - name: Upload and reconcile the Maven Central deployment
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVENCENTRALUSERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVENCENTRALPASSWORD }}
+          MAVEN_VERSION: ${{ inputs.maven_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          CENTRAL_DEPLOYMENT_ID: ${{ inputs.central_deployment_id }}
+        run: |
+          arguments=(
+            --release-dir release-assets/maven
+            --version "$MAVEN_VERSION"
+            --commit "$APPROVED_COMMIT"
+            --deployment-name "LFASADC-android-$MAVEN_VERSION-$APPROVED_COMMIT"
+            --state-file release-assets/maven/maven-state.json
+            --publish
+          )
+          if [ -n "$CENTRAL_DEPLOYMENT_ID" ]; then
+            arguments+=(--deployment-id "$CENTRAL_DEPLOYMENT_ID")
+          fi
+          python scripts/publish_maven_bundle.py "${arguments[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: maven-deployment-state
+          path: release-assets/maven/maven-state.json
+          if-no-files-found: error
+          retention-days: 90
+
+  publish-pypi:
+    needs: [preflight, python-artifacts, publish-maven]
+    if: ${{ inputs.publish_approved == true && vars.PYPI_TRUSTED_PUBLISHER_READY == 'true' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/LFSDC
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-distributions
+          path: release-assets/python
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-app
+          path: release-assets/windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-sboms
+          path: release-assets/python-sboms
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-sbom
+          path: release-assets/windows-sbom
+      - name: Validate exact release artifacts and SBOMs
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: |
+          python scripts/check_release_artifacts.py \
+            --python-dir release-assets/python \
+            --windows-dir release-assets/windows \
+            --python-sbom-dir release-assets/python-sboms \
+            --windows-sbom-dir release-assets/windows-sbom \
+            --version "$PYTHON_VERSION" \
+            --commit "$APPROVED_COMMIT" \
+            --output release-assets/release-manifest.json
+      - name: Attest Python distributions
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-assets/python/*.whl
+      - name: Attest Windows ZIP
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release-assets/windows/api-format-fix-windows-x64.zip
+      - name: Reconcile PyPI before retrying or publishing
+        id: pypi-reconcile
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: |
+          python scripts/reconcile_pypi_release.py \
+            --manifest release-assets/release-manifest.json \
+            --python-dir release-assets/python \
+            --version "$PYTHON_VERSION" \
+            --commit "$APPROVED_COMMIT" \
+            --github-output "$GITHUB_OUTPUT" \
+            --state-file release-assets/pypi-state.json
+      - name: Record pending PyPI upload outcome
+        if: ${{ steps.pypi-reconcile.outputs.publish_required == 'true' }}
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: |
+          python scripts/reconcile_pypi_release.py \
+            --manifest release-assets/release-manifest.json \
+            --python-dir release-assets/python \
+            --version "$PYTHON_VERSION" \
+            --commit "$APPROVED_COMMIT" \
+            --state-file release-assets/pypi-state.json \
+            --mark-upload-started
+      - name: Revalidate the release tag before PyPI upload
+        if: ${{ steps.pypi-reconcile.outputs.publish_required == 'true' }}
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python scripts/check_release_tag.py --commit "$APPROVED_COMMIT" --tag "$RELEASE_TAG"
+      - name: Publish distributions to PyPI
+        if: ${{ steps.pypi-reconcile.outputs.publish_required == 'true' }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: release-assets/python
+      - name: Verify published PyPI file hashes
+        env:
+          PYTHON_VERSION: ${{ inputs.python_version }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: |
+          python scripts/reconcile_pypi_release.py \
+            --manifest release-assets/release-manifest.json \
+            --python-dir release-assets/python \
+            --version "$PYTHON_VERSION" \
+            --commit "$APPROVED_COMMIT" \
+            --state-file release-assets/pypi-state.json
+      - name: Generate Winget manifests
+        env:
+          VERSION: ${{ inputs.python_version }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          python "Linux_MacOs_Windows support/scripts/create_winget_manifests.py" \
+            --version "$VERSION" \
+            --asset release-assets/windows/api-format-fix-windows-x64.zip \
+            --release-url "https://github.com/${REPOSITORY}/releases/download/${RELEASE_TAG}/api-format-fix-windows-x64.zip" \
+            --output-dir release-assets/winget
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-deployment-state
+          path: release-assets/maven-state
+      - name: Generate checksums for release assets
+        run: |
+          find release-assets -type f ! -name SHA256SUMS.txt -print0 \
+            | sort -z \
+            | xargs -0 sha256sum > release-assets/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: coordinated-release-assets
+          path: release-assets/
+          if-no-files-found: warn
+          retention-days: 90
+
+  create-github-release:
+    needs: [preflight, publish-maven, publish-pypi]
+    if: ${{ inputs.publish_approved == true }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coordinated-release-assets
+          path: release-assets
+      - name: Revalidate the release tag before creating a GitHub Release
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python scripts/check_release_tag.py --commit "$APPROVED_COMMIT" --tag "$RELEASE_TAG"
+      - name: Publish coordinated release assets
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          target_commitish: ${{ inputs.approved_commit }}
+          files: release-assets/**/*

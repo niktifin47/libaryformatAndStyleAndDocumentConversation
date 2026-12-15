@@ -1,9 +1,12 @@
-name: Release
+name: Build Python and Windows release artifacts
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_call:
+    inputs:
+      approved_commit:
+        description: Full commit SHA approved by the coordinating workflow
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,6 +19,8 @@ jobs:
         working-directory: Linux_MacOs_Windows support
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -33,6 +38,7 @@ jobs:
         with:
           name: python-distributions
           path: Linux_MacOs_Windows support/dist/*
+          if-no-files-found: error
 
   windows-app:
     runs-on: windows-latest
@@ -41,6 +47,8 @@ jobs:
         working-directory: Linux_MacOs_Windows support
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -59,63 +67,4 @@ jobs:
         with:
           name: windows-app
           path: Linux_MacOs_Windows support\dist\api-format-fix-windows-x64.zip
-
-  publish:
-    needs: [python-distributions, windows-app]
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/LFSDC
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: python-distributions
-          path: release-assets/python
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-app
-          path: release-assets/windows
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: python-sboms
-          path: release-assets/sboms
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-sbom
-          path: release-assets/sboms
-      - name: Attest Python wheels
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-assets/python/*.whl
-      - name: Attest Windows ZIP
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release-assets/windows/api-format-fix-windows-x64.zip
-      - name: Publish distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: release-assets/python/
-      - name: Generate Winget manifests
-        env:
-          VERSION: ${{ github.ref_name }}
-          REPOSITORY: ${{ github.repository }}
-        run: |
-          VERSION="${VERSION#v}"
-          python "Linux_MacOs_Windows support/scripts/create_winget_manifests.py" \
-            --version "$VERSION" \
-            --asset release-assets/windows/api-format-fix-windows-x64.zip \
-            --release-url "https://github.com/${REPOSITORY}/releases/download/v${VERSION}/api-format-fix-windows-x64.zip" \
-            --output-dir release-assets/winget
-      - name: Generate release checksums
-        run: |
-          find release-assets -type f ! -name SHA256SUMS.txt -print0 \
-            | sort -z \
-            | xargs -0 sha256sum > release-assets/SHA256SUMS.txt
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          files: release-assets/**/*
+          if-no-files-found: error

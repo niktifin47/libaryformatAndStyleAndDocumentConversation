@@ -1,17 +1,31 @@
-name: Publish Android to Maven Central
+name: Prepare Android Maven artifacts
 
 on:
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      approved_commit:
+        description: Full commit SHA approved by the coordinating workflow
+        required: true
+        type: string
+      maven_version:
+        description: Exact Maven artifact version at the approved commit
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  publish:
-    if: ${{ github.ref == 'refs/heads/main' }}
+  prepare:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit }}
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -22,20 +36,49 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Test, lint, and build Android release
+      - name: Test, lint, build, and generate Maven publication artifacts
         working-directory: mobile development support
-        run: bash ./gradlew :android:testDebugUnitTest :android:lintDebug :android:assembleRelease :android:dokkaJavadocJar --no-daemon --console=plain
-      - name: Check release API documentation
-        working-directory: mobile development support
-        run: python3 -c "from zipfile import ZipFile; z = ZipFile('android/build/libs/android-javadoc.jar'); assert any(n.endswith('index.html') for n in z.namelist()), 'Dokka HTML is missing'"
-      - name: Sign and publish to Maven Central
-        working-directory: mobile development support
-        shell: bash
-        env:
-          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVENCENTRALUSERNAME }}
-          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVENCENTRALPASSWORD }}
-          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVENSIGNINGKEY }}
-          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVENSIGNINGPASSWORD }}
         run: |
-          python3 ../scripts/check_maven_credentials.py
-          bash ./gradlew :android:publishAndReleaseToMavenCentral --no-daemon --console=plain
+          bash ./gradlew \
+            :android:testDebugUnitTest \
+            :android:createDebugUnitTestCoverageReport \
+            :android:lintDebug \
+            :android:assembleRelease \
+            :android:dokkaJavadocJar \
+            :android:sourceReleaseJar \
+            :android:generatePomFileForMavenPublication \
+            :android:generateMetadataFileForMavenPublication \
+            --no-daemon --build-cache --stacktrace --console=plain
+      - name: Verify Android coverage
+        run: python3 scripts/check_coverage.py android "$GITHUB_WORKSPACE/mobile development support/android/build/reports/coverage/test/debug/report.xml"
+      - name: Prepare and validate the immutable Maven artifact set
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          MAVEN_VERSION: ${{ inputs.maven_version }}
+        run: |
+          python3 scripts/validate_maven_artifacts.py \
+            --android-build-dir "mobile development support/android/build" \
+            --output-dir "mobile development support/android/build/maven-central" \
+            --version "$MAVEN_VERSION" \
+            --commit "$APPROVED_COMMIT"
+      - name: Verify a clean Maven consumer and transitive dependencies
+        env:
+          MAVEN_REPOSITORY: ${{ github.workspace }}/mobile development support/android/build/maven-central/repository
+          MAVEN_VERSION: ${{ inputs.maven_version }}
+        working-directory: mobile development support
+        run: |
+          bash ./gradlew -p ./consumer \
+            "-PlocalMavenRepository=$MAVEN_REPOSITORY" \
+            "-PreleaseMavenVersion=$MAVEN_VERSION" \
+            :app:assembleDebug \
+            :app:testDebugUnitTest \
+            :app:dependencyInsight \
+            --dependency pdfbox-android \
+            --configuration debugRuntimeClasspath \
+            --no-daemon --console=plain
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven-release-artifacts
+          path: mobile development support/android/build/maven-central/
+          if-no-files-found: error
+          retention-days: 90

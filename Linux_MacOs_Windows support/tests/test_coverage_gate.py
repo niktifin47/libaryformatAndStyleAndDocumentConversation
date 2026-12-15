@@ -234,14 +234,30 @@ def test_maven_credentials_reject_blank_values_and_accept_present_values():
 
 
 def test_maven_publish_workflow_checks_credentials_before_upload():
-    path = REPO_ROOT / ".github" / "workflows" / "android-maven-publish.yml"
-    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-    job = workflow["jobs"]["publish"]
+    artifact_workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "android-maven-publish.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert artifact_workflow["permissions"] == {"contents": "read"}
+    assert set(artifact_workflow["jobs"]) == {"prepare"}
+    assert all(
+        "secrets." not in json.dumps(step)
+        for step in artifact_workflow["jobs"]["prepare"]["steps"]
+    )
+
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "coordinated-release.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    job = workflow["jobs"]["publish-maven"]
+    assert job["environment"]["name"] == "maven-central"
     steps = job["steps"]
-    index, publish = next(
+    credential_index, credential_check = next(
         (index, step)
         for index, step in enumerate(steps)
-        if "publishAndReleaseToMavenCentral" in step.get("run", "")
+        if step.get("run") == "python scripts/check_maven_credentials.py"
     )
     expected_env = {
         "ORG_GRADLE_PROJECT_mavenCentralUsername": "${{ secrets.MAVENCENTRALUSERNAME }}",
@@ -249,13 +265,32 @@ def test_maven_publish_workflow_checks_credentials_before_upload():
         "ORG_GRADLE_PROJECT_signingInMemoryKey": "${{ secrets.MAVENSIGNINGKEY }}",
         "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword": "${{ secrets.MAVENSIGNINGPASSWORD }}",
     }
-    assert publish["env"] == expected_env
-    assert publish["shell"] == "bash"
-    assert not publish.get("continue-on-error", False)
-    commands = [line.strip() for line in publish["run"].splitlines() if line.strip()]
-    assert commands[0] == "python3 ../scripts/check_maven_credentials.py"
-    assert any("publishAndReleaseToMavenCentral" in line for line in commands[1:])
-    prior = json.dumps([job.get("env", {}), *steps[:index]])
+    assert credential_check["env"] == expected_env
+    sign_index, sign = next(
+        (index, step)
+        for index, step in enumerate(steps)
+        if "scripts/sign_maven_artifacts.py" in step.get("run", "")
+    )
+    upload_index, upload = next(
+        (index, step)
+        for index, step in enumerate(steps)
+        if "scripts/publish_maven_bundle.py" in step.get("run", "")
+    )
+    assert credential_index < sign_index < upload_index
+    assert set(sign["env"]) == {
+        "ORG_GRADLE_PROJECT_signingInMemoryKey",
+        "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword",
+        "MAVEN_VERSION",
+        "APPROVED_COMMIT",
+    }
+    assert upload["env"]["ORG_GRADLE_PROJECT_mavenCentralUsername"] == (
+        "${{ secrets.MAVENCENTRALUSERNAME }}"
+    )
+    assert upload["env"]["ORG_GRADLE_PROJECT_mavenCentralPassword"] == (
+        "${{ secrets.MAVENCENTRALPASSWORD }}"
+    )
+    assert "--publish" in upload["run"]
+    prior = json.dumps(steps[:credential_index])
     assert all(name not in prior for name in expected_env)
     assert all(value not in prior for value in expected_env.values())
 
@@ -288,7 +323,7 @@ def coordinated_checkout(release_checkout):
     gradle.parent.mkdir(parents=True)
     gradle.write_text(
         'mavenPublishing {\n'
-        '    coordinates("io.github.niktifin47", "LFASADC-android", "1.2.3")\n'
+        '    coordinates("io.github.niktifin47", "LFASADC-android", "0.1")\n'
         '}\n',
         encoding="utf-8",
     )
@@ -317,7 +352,7 @@ def coordinated_options(sha: str) -> dict[str, object]:
         "approved_commit": sha,
         "tag": "v1.2.3",
         "python_version": "1.2.3",
-        "maven_version": "1.2.3",
+        "maven_version": "0.1",
         "confirm_pypi_unused": True,
         "confirm_maven_unused": True,
     }
@@ -328,6 +363,27 @@ def test_coordinated_release_accepts_clean_exact_approval(coordinated_check, coo
     coordinated_check(root, **coordinated_options(sha))
 
 
+def test_coordinated_release_resume_skips_only_explicit_registry_reuse_checks(
+    coordinated_check, coordinated_checkout, monkeypatch,
+):
+    root, sha = coordinated_checkout
+    options = coordinated_options(sha)
+    options["confirm_pypi_unused"] = False
+    options["confirm_maven_unused"] = False
+
+    def unexpected_lookup(version):
+        raise AssertionError(f"Unexpected registry lookup for {version}")
+
+    monkeypatch.setitem(coordinated_check.__globals__, "pypi_version_exists", unexpected_lookup)
+    monkeypatch.setitem(coordinated_check.__globals__, "maven_version_exists", unexpected_lookup)
+    coordinated_check(
+        root,
+        **options,
+        skip_pypi_registry_check=True,
+        skip_maven_registry_check=True,
+    )
+
+
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
@@ -336,6 +392,8 @@ def test_coordinated_release_accepts_clean_exact_approval(coordinated_check, coo
         ("tag", "main", "tag"),
         ("python_version", "1.2.3-SNAPSHOT", "stable"),
         ("maven_version", "1.2.3-rc.1", "stable"),
+        ("maven_version", "0.1-SNAPSHOT", "stable"),
+        ("maven_version", "01.2", "stable"),
         ("python_version", "01.2.3", "stable"),
         ("maven_version", "1.2.4", "match"),
         ("confirm_pypi_unused", False, "PyPI"),
@@ -531,6 +589,7 @@ def test_coordinated_registry_lookup_fails_closed(coordinated_contract, monkeypa
 
     monkeypatch.setitem(pypi.__globals__, "urlopen", missing)
     assert not maven("1.2.3")
+    assert not maven("0.1")
     with pytest.raises(ValueError, match="PyPI.*404"):
         pypi("1.2.3")
 
@@ -586,6 +645,59 @@ def test_shared_fixture_and_gate_changes_trigger_all_platform_checks():
         for name, entries in filters.items():
             patterns = re.findall(r"^\s+- '([^']+)'$", entries, re.MULTILINE)
             assert any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns), (name, path)
+
+
+def test_coordinated_release_changes_trigger_android_and_codeql_checks():
+    action = SCRIPT.parents[1] / ".github" / "actions" / "platform-changes" / "action.yml"
+    text = action.read_text(encoding="utf-8")
+    mobile = re.search(r"^          mobile:\n((?:            - .*\n)+)", text, re.MULTILINE)
+    assert mobile is not None
+    patterns = re.findall(r"^\s+- '([^']+)'$", mobile.group(1), re.MULTILINE)
+    for path in (
+        ".github/workflows/android-maven-publish.yml",
+        ".github/workflows/coordinated-release.yml",
+        ".github/workflows/release.yml",
+        "scripts/check_release_tag.py",
+        "scripts/check_release_checks.py",
+        "scripts/publish_maven_bundle.py",
+        "scripts/validate_maven_artifacts.py",
+    ):
+        assert any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns), path
+
+
+def test_java_kotlin_codeql_tracks_library_sources_not_release_workflows():
+    root = SCRIPT.parents[1]
+    action_text = (root / ".github" / "actions" / "platform-changes" / "action.yml").read_text(
+        encoding="utf-8"
+    )
+    android_code = re.search(
+        r"^          android-code:\n((?:            - .*\n)+)",
+        action_text,
+        re.MULTILINE,
+    )
+    assert android_code is not None
+    patterns = re.findall(r"^\s+- '([^']+)'$", android_code.group(1), re.MULTILINE)
+    assert any(
+        fnmatch.fnmatchcase("mobile development support/android/src/main/Api.kt", pattern)
+        for pattern in patterns
+    )
+    assert not any(
+        fnmatch.fnmatchcase(".github/workflows/coordinated-release.yml", pattern)
+        for pattern in patterns
+    )
+
+    workflow = yaml.load(
+        (root / ".github" / "workflows" / "codeql.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    matrix_step = next(
+        step for step in workflow["jobs"]["changes"]["steps"]
+        if step.get("id") == "matrix"
+    )
+    assert matrix_step["env"]["ANDROID_CODE"] == (
+        "${{ steps.platforms.outputs.android-code }}"
+    )
+    assert "$android_code" in matrix_step["run"]
 
 
 @pytest.mark.parametrize(
@@ -970,12 +1082,20 @@ def release_workflow():
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+@pytest.fixture
+def coordinated_release_workflow():
+    path = SCRIPT.parents[1] / ".github" / "workflows" / "coordinated-release.yml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
 @pytest.mark.parametrize(
     ("artifact", "filename"),
     [("python-distributions", "*.whl"), ("windows-app", "api-format-fix-windows-x64.zip")],
 )
-def test_release_attests_each_download_before_publishing(release_workflow, artifact, filename):
-    steps = release_workflow["jobs"]["publish"]["steps"]
+def test_release_attests_each_download_before_publishing(
+    coordinated_release_workflow, artifact, filename,
+):
+    steps = coordinated_release_workflow["jobs"]["publish-pypi"]["steps"]
     download_index, download = next(
         (index, step)
         for index, step in enumerate(steps)
@@ -992,24 +1112,80 @@ def test_release_attests_each_download_before_publishing(release_workflow, artif
     assert len(attestations) == 1, f"{artifact} must have its own build provenance step"
     attest_index, attest = attestations[0]
     assert "if" not in attest and not attest.get("continue-on-error", False)
-    for action in ("pypa/gh-action-pypi-publish@", "softprops/action-gh-release@"):
-        publish_index = next(
-            index for index, step in enumerate(steps) if step.get("uses", "").startswith(action)
-        )
-        assert download_index < attest_index < publish_index
+    publish_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("uses", "").startswith("pypa/gh-action-pypi-publish@")
+    )
+    assert download_index < attest_index < publish_index
+    assert "softprops/action-gh-release@" in coordinated_release_workflow["jobs"][
+        "create-github-release"
+    ]["steps"][-1]["uses"]
+    assert "publish-pypi" in coordinated_release_workflow["jobs"]["create-github-release"]["needs"]
 
 
-def test_release_attestation_permission_is_scoped_to_publish(release_workflow):
+def test_release_artifact_permissions_are_scoped_to_publishing_jobs(
+    release_workflow, coordinated_release_workflow,
+):
     default = release_workflow["permissions"]
     assert default == {"contents": "read"}
     for name, job in release_workflow["jobs"].items():
-        permissions = job.get("permissions", default)
-        if name == "publish":
-            assert permissions == {
-                "contents": "write", "id-token": "write", "attestations": "write",
-            }
-        else:
-            assert permissions == {"contents": "read"}, name
+        assert job.get("permissions", default) == {"contents": "read"}, name
+    assert coordinated_release_workflow["permissions"] == {
+        "contents": "read",
+        "checks": "read",
+    }
+    jobs = coordinated_release_workflow["jobs"]
+    assert jobs["publish-maven"]["permissions"] == {"contents": "read"}
+    assert jobs["publish-pypi"]["permissions"] == {
+        "contents": "read",
+        "id-token": "write",
+        "attestations": "write",
+    }
+    assert jobs["create-github-release"]["permissions"] == {"contents": "write"}
+
+
+def test_coordinated_release_requires_explicit_identity_and_external_readiness():
+    path = REPO_ROOT / ".github" / "workflows" / "coordinated-release.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    assert set(workflow["on"]) == {"workflow_dispatch"}
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    for name in (
+        "approved_commit",
+        "release_tag",
+        "python_version",
+        "maven_version",
+        "publish_approved",
+    ):
+        assert inputs[name]["required"] == "true"
+    assert inputs["publish_approved"]["default"] == "false"
+    assert workflow["concurrency"]["cancel-in-progress"] == "false"
+    preflight = workflow["jobs"]["preflight"]["steps"]
+    gate = next(step for step in preflight if step.get("name", "").startswith("Validate release approval"))
+    assert "MAVEN_CENTRAL_ENVIRONMENT_READY" in gate["env"]
+    assert "PYPI_TRUSTED_PUBLISHER_READY" in gate["env"]
+    assert "require-android-codeql" in gate["run"]
+    for name, environment, readiness in (
+        ("publish-maven", "maven-central", "MAVEN_CENTRAL_ENVIRONMENT_READY"),
+        ("publish-pypi", "pypi", "PYPI_TRUSTED_PUBLISHER_READY"),
+    ):
+        job = workflow["jobs"][name]
+        assert job["environment"]["name"] == environment
+        assert readiness in job["if"]
+
+
+def test_release_builder_workflows_are_reusable_and_cannot_publish_independently():
+    root = SCRIPT.parents[1]
+    for filename in ("release.yml", "android-maven-publish.yml"):
+        workflow = yaml.load(
+            (root / ".github" / "workflows" / filename).read_text(encoding="utf-8"),
+            Loader=yaml.BaseLoader,
+        )
+        assert set(workflow["on"]) == {"workflow_call"}
+        assert "publish" not in workflow["jobs"]
+        serialized = json.dumps(workflow["jobs"])
+        assert "pypa/gh-action-pypi-publish@" not in serialized
+        assert "publishAndReleaseToMavenCentral" not in serialized
 
 
 def test_linux_distribution_job_installs_git_and_retries_image_pulls():
