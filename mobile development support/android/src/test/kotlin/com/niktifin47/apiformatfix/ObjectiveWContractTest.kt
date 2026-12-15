@@ -24,13 +24,13 @@ class ObjectiveWContractTest {
             source,
             "md",
             "html",
-            FormatTemplate("small", "Georgia", 12f, 12f, "formal"),
+            FormatTemplate("small", "Georgia", 12f, 12f, "navy"),
         )
         val large = ApiFormatFix.formatText(
             source,
             "md",
             "html",
-            FormatTemplate("large", "Georgia", 12f, 72f, "formal"),
+            FormatTemplate("large", "Georgia", 12f, 72f, "navy"),
         )
 
         assertTrue(small.contains("font-size: 12pt"))
@@ -49,8 +49,8 @@ class ObjectiveWContractTest {
         val context = RuntimeEnvironment.getApplication()
         val source = "# Extreme\n\n- item"
         for (template in listOf(
-            FormatTemplate("small", "Arial", 0.5f, 1f, "formal"),
-            FormatTemplate("large", "Arial", 72f, 144f, "formal"),
+            FormatTemplate("small", "Arial", 0.5f, 1f, "navy"),
+            FormatTemplate("large", "Arial", 72f, 144f, "navy"),
         )) {
             val html = ApiFormatFix.formatContent(context, source, "md", "html", template)
                 .toString(Charsets.UTF_8)
@@ -175,7 +175,11 @@ class ObjectiveWContractTest {
         )
         assertTrue(supportedErrors[0].message!!.contains(".md, .cv, and .txt"))
         assertTrue(supportedErrors[1].message!!.contains(".md, .cv, and .txt"))
-        assertTrue(supportedErrors.drop(2).all { it.message!!.contains("text") })
+        assertTrue(
+            supportedErrors.drop(2).all {
+                it.message!!.contains(".md, .cv, and .txt")
+            },
+        )
 
         for (unsupported in listOf("html", "rst", "tex", "rtf", "odt", "")) {
             val capability = ApiFormatFix.getFormatCapabilities()[".${unsupported.trimStart('.')}"]
