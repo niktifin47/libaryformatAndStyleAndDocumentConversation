@@ -1,5 +1,6 @@
 """Require successful CI, Android, and CodeQL checks for one exact commit."""
 
+import argparse
 import json
 import os
 import re
@@ -15,9 +16,14 @@ REQUIRED_CHECKS = (
     "coverage-python",
     "quality",
     "Analyze (python)",
-    "Analyze (java-kotlin)",
 )
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
+def required_check_names(*, require_android_codeql: bool = False) -> tuple[str, ...]:
+    if require_android_codeql:
+        return (*REQUIRED_CHECKS, "Analyze (java-kotlin)")
+    return REQUIRED_CHECKS
 
 
 def fetch_check_runs(repository: str, commit: str, token: str, api_url: str) -> list[dict[str, object]]:
@@ -77,7 +83,14 @@ def require_successful_checks(
             raise ValueError(f"Required check {name!r} is not successful for the approved commit: {state}")
 
 
-def check(repository: str, commit: str, token: str, api_url: str = "https://api.github.com") -> None:
+def check(
+    repository: str,
+    commit: str,
+    token: str,
+    api_url: str = "https://api.github.com",
+    *,
+    require_android_codeql: bool = False,
+) -> None:
     if not isinstance(repository, str) or REPOSITORY.fullmatch(repository) is None:
         raise ValueError("A valid owner/repository is required")
     if not isinstance(commit, str) or COMMIT.fullmatch(commit) is None:
@@ -85,16 +98,29 @@ def check(repository: str, commit: str, token: str, api_url: str = "https://api.
     if not isinstance(token, str) or not token.strip():
         raise ValueError("A GitHub token with checks:read permission is required")
     runs = fetch_check_runs(repository, commit, token, api_url)
-    require_successful_checks(runs, commit)
+    require_successful_checks(
+        runs,
+        commit,
+        required_check_names(require_android_codeql=require_android_codeql),
+    )
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-android-codeql", action="store_true")
+    args = parser.parse_args()
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GITHUB_TOKEN", "")
     commit = os.environ.get("APPROVED_COMMIT", "")
     api_url = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     try:
-        check(repository, commit, token, api_url)
+        check(
+            repository,
+            commit,
+            token,
+            api_url,
+            require_android_codeql=args.require_android_codeql,
+        )
     except (OSError, TypeError, ValueError) as error:
         print(f"Release check gate failed:\n{error}", file=sys.stderr)
         return 1

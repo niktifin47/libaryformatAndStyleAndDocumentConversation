@@ -20,6 +20,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has-languages: ${{ steps.matrix.outputs.has-languages }}
+      android-code: ${{ steps.platforms.outputs.android-code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: platforms
@@ -31,16 +32,16 @@ jobs:
           SCHEDULED: ${{ github.event_name == 'schedule' }}
           PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
           PYTHON: ${{ steps.platforms.outputs.python }}
-          MOBILE: ${{ steps.platforms.outputs.mobile }}
+          ANDROID_CODE: ${{ steps.platforms.outputs.android-code }}
           NPM: ${{ steps.platforms.outputs.npm }}
         run: |
           matrix="$(jq -cn --arg scheduled "$SCHEDULED" --arg pr "$PULL_REQUEST" --arg python "$PYTHON" \
-            --arg mobile "$MOBILE" --arg npm "$NPM" '
+            --arg android_code "$ANDROID_CODE" --arg npm "$NPM" '
             [
               if $scheduled == "true" or $python == "true" or
-                ($pr == "true" and $python != "true" and $mobile != "true" and $npm != "true")
+                ($pr == "true" and $python != "true" and $android_code != "true" and $npm != "true")
                 then {"language":"python","build-mode":"none"} else empty end,
-              if $scheduled == "true" or $mobile == "true" then {"language":"java-kotlin","build-mode":"manual"} else empty end,
+              if $scheduled == "true" or $android_code == "true" then {"language":"java-kotlin","build-mode":"manual"} else empty end,
               if $scheduled == "true" or $npm == "true" then {"language":"javascript-typescript","build-mode":"none"} else empty end
             ]')"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"

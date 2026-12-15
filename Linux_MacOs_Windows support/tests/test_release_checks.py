@@ -54,8 +54,21 @@ def test_release_gate_rejects_failed_required_check(release_checks):
         for name in release_checks["REQUIRED_CHECKS"]
     ]
     runs[-1]["conclusion"] = "failure"
-    with pytest.raises(ValueError, match="Analyze \\(java-kotlin\\).*failure"):
+    with pytest.raises(ValueError, match="Analyze \\(python\\).*failure"):
         release_checks["require_successful_checks"](runs, sha)
+
+
+def test_release_gate_requires_android_codeql_when_android_sources_changed(release_checks):
+    sha = "a" * 40
+    runs = [
+        check_run(name, sha)
+        for name in release_checks["REQUIRED_CHECKS"]
+    ]
+    required = release_checks["required_check_names"](require_android_codeql=True)
+    with pytest.raises(ValueError, match="Analyze \\(java-kotlin\\).*missing"):
+        release_checks["require_successful_checks"](runs, sha, required)
+    runs.append(check_run("Analyze (java-kotlin)", sha))
+    release_checks["require_successful_checks"](runs, sha, required)
 
 
 def test_release_gate_rejects_newer_pending_rerun(release_checks):

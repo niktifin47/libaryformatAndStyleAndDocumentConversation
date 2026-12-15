@@ -7,6 +7,9 @@ outputs:
   mobile:
     value: ${{ steps.filter.outputs.mobile }}
     description: Android checks are required
+  android-code:
+    value: ${{ steps.filter.outputs.android-code }}
+    description: Android library CodeQL analysis is required
   npm:
     value: ${{ steps.filter.outputs.npm }}
     description: npm checks are required
@@ -47,6 +50,12 @@ runs:
             - '.github/workflows/coordinated-release.yml'
             - '.github/workflows/release.yml'
             - 'LICENSE'
+          android-code:
+            - 'mobile development support/android/**'
+            - 'mobile development support/build.gradle.kts'
+            - 'mobile development support/settings.gradle.kts'
+            - 'mobile development support/gradle/**'
+            - 'mobile development support/gradle.properties'
           npm:
             - 'test-fixtures/**'
             - 'scripts/check_coverage.py'

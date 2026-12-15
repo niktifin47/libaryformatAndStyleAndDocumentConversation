@@ -664,6 +664,41 @@ def test_coordinated_release_changes_trigger_android_and_codeql_checks():
         assert any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns), path
 
 
+def test_java_kotlin_codeql_tracks_library_sources_not_release_workflows():
+    root = SCRIPT.parents[1]
+    action_text = (root / ".github" / "actions" / "platform-changes" / "action.yml").read_text(
+        encoding="utf-8"
+    )
+    android_code = re.search(
+        r"^          android-code:\n((?:            - .*\n)+)",
+        action_text,
+        re.MULTILINE,
+    )
+    assert android_code is not None
+    patterns = re.findall(r"^\s+- '([^']+)'$", android_code.group(1), re.MULTILINE)
+    assert any(
+        fnmatch.fnmatchcase("mobile development support/android/src/main/Api.kt", pattern)
+        for pattern in patterns
+    )
+    assert not any(
+        fnmatch.fnmatchcase(".github/workflows/coordinated-release.yml", pattern)
+        for pattern in patterns
+    )
+
+    workflow = yaml.load(
+        (root / ".github" / "workflows" / "codeql.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    matrix_step = next(
+        step for step in workflow["jobs"]["changes"]["steps"]
+        if step.get("id") == "matrix"
+    )
+    assert matrix_step["env"]["ANDROID_CODE"] == (
+        "${{ steps.platforms.outputs.android-code }}"
+    )
+    assert "$android_code" in matrix_step["run"]
+
+
 @pytest.mark.parametrize(
     "path",
     [

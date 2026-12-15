@@ -100,7 +100,12 @@ jobs:
           fi
 
           python3 scripts/check_release_versions.py
-          python3 scripts/check_release_checks.py
+          if git diff-tree --root --no-commit-id --name-only -r -m "$APPROVED_COMMIT" |
+            grep -q '^mobile development support/android/'; then
+            python3 scripts/check_release_checks.py --require-android-codeql
+          else
+            python3 scripts/check_release_checks.py
+          fi
 
           arguments=(
             --approved-commit "$APPROVED_COMMIT"
