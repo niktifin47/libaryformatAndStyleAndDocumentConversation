@@ -192,9 +192,15 @@ MAVEN_TEST_CREDENTIALS = {
 }
 
 
-def run_maven_credential_check(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def run_maven_credential_check(
+    environment: dict[str, str], *arguments: str,
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(REPO_ROOT / "scripts" / "check_maven_credentials.py")],
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "check_maven_credentials.py"),
+            *arguments,
+        ],
         capture_output=True,
         text=True,
         env=environment,
@@ -231,6 +237,18 @@ def test_maven_credentials_reject_blank_values_and_accept_present_values():
     result = run_maven_credential_check(environment)
     assert result.returncode == 0
     assert all(value not in result.stdout + result.stderr for value in MAVEN_TEST_CREDENTIALS.values())
+
+
+def test_maven_resume_does_not_require_signing_credentials():
+    environment = {
+        **os.environ,
+        "ORG_GRADLE_PROJECT_mavenCentralUsername": "central-user",
+        "ORG_GRADLE_PROJECT_mavenCentralPassword": "central-password",
+    }
+    environment.pop("ORG_GRADLE_PROJECT_signingInMemoryKey", None)
+    environment.pop("ORG_GRADLE_PROJECT_signingInMemoryKeyPassword", None)
+    result = run_maven_credential_check(environment, "--central-only")
+    assert result.returncode == 0
 
 
 def test_maven_publish_workflow_checks_credentials_before_upload():
@@ -685,6 +703,10 @@ def test_java_kotlin_codeql_tracks_library_sources_not_release_workflows():
         fnmatch.fnmatchcase(".github/workflows/coordinated-release.yml", pattern)
         for pattern in patterns
     )
+    assert any(
+        fnmatch.fnmatchcase(".github/workflows/codeql.yml", pattern)
+        for pattern in patterns
+    )
 
     workflow = yaml.load(
         (root / ".github" / "workflows" / "codeql.yml").read_text(encoding="utf-8"),
@@ -698,6 +720,10 @@ def test_java_kotlin_codeql_tracks_library_sources_not_release_workflows():
         "${{ steps.platforms.outputs.android-code }}"
     )
     assert "$android_code" in matrix_step["run"]
+    assert workflow["on"]["workflow_call"]["inputs"]["force_all_languages"]["type"] == "boolean"
+    assert "FORCE_ALL_LANGUAGES" in matrix_step["env"]
+    for language in ("python", "java-kotlin", "javascript-typescript"):
+        assert f'"language":"{language}"' in matrix_step["run"]
 
 
 @pytest.mark.parametrize(
@@ -1100,9 +1126,11 @@ def test_release_attests_each_download_before_publishing(
         (index, step)
         for index, step in enumerate(steps)
         if step.get("uses", "").startswith("actions/download-artifact@")
-        and step["with"]["name"] == artifact
+        and step.get("name") == "Download validated original release artifacts"
     )
-    subject = f"{download['with']['path']}/{filename}"
+    assert download["with"]["name"] == "${{ needs.release-validation.outputs.artifact_name }}"
+    directory = "python" if artifact == "python-distributions" else "windows"
+    subject = f"{download['with']['path']}/{directory}/{filename}"
     attestations = [
         (index, step)
         for index, step in enumerate(steps)
@@ -1122,6 +1150,9 @@ def test_release_attests_each_download_before_publishing(
         "create-github-release"
     ]["steps"][-1]["uses"]
     assert "publish-pypi" in coordinated_release_workflow["jobs"]["create-github-release"]["needs"]
+    assert "published_verified" in coordinated_release_workflow["jobs"][
+        "create-github-release"
+    ]["if"]
 
 
 def test_release_artifact_permissions_are_scoped_to_publishing_jobs(
@@ -1136,18 +1167,29 @@ def test_release_artifact_permissions_are_scoped_to_publishing_jobs(
         "checks": "read",
     }
     jobs = coordinated_release_workflow["jobs"]
-    assert jobs["publish-maven"]["permissions"] == {"contents": "read"}
+    assert jobs["publish-maven"]["permissions"] == {
+        "actions": "read",
+        "checks": "read",
+        "contents": "read",
+    }
     assert jobs["publish-pypi"]["permissions"] == {
+        "actions": "read",
+        "checks": "read",
         "contents": "read",
         "id-token": "write",
         "attestations": "write",
     }
     assert jobs["create-github-release"]["permissions"] == {"contents": "write"}
+    assert jobs["release-validation"]["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+    }
 
 
 def test_coordinated_release_requires_explicit_identity_and_external_readiness():
     path = REPO_ROOT / ".github" / "workflows" / "coordinated-release.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    jobs = workflow["jobs"]
     assert set(workflow["on"]) == {"workflow_dispatch"}
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     for name in (
@@ -1160,11 +1202,40 @@ def test_coordinated_release_requires_explicit_identity_and_external_readiness()
         assert inputs[name]["required"] == "true"
     assert inputs["publish_approved"]["default"] == "false"
     assert workflow["concurrency"]["cancel-in-progress"] == "false"
+    assert workflow["concurrency"]["group"] == "coordinated-release-publish"
     preflight = workflow["jobs"]["preflight"]["steps"]
     gate = next(step for step in preflight if step.get("name", "").startswith("Validate release approval"))
     assert "MAVEN_CENTRAL_ENVIRONMENT_READY" in gate["env"]
     assert "PYPI_TRUSTED_PUBLISHER_READY" in gate["env"]
-    assert "require-android-codeql" in gate["run"]
+    assert "require-android-codeql" in jobs["release-checks"]["steps"][-1]["run"]
+    assert jobs["release-codeql"]["with"]["force_all_languages"] == "true"
+    assert set(jobs["release-validation"]["needs"]) == {
+        "preflight",
+        "python-artifacts",
+        "android-artifacts",
+    }
+    assert "release-validation" in jobs["publish-maven"]["needs"]
+    assert "--require-published" in next(
+        step["run"]
+        for step in jobs["publish-pypi"]["steps"]
+        if step.get("id") == "pypi-verify"
+    )
+    for publisher, command in (
+        ("publish-maven", "scripts/publish_maven_bundle.py"),
+        ("publish-pypi", "pypa/gh-action-pypi-publish@"),
+    ):
+        steps = jobs[publisher]["steps"]
+        check_index = next(
+            index
+            for index, step in enumerate(steps)
+            if step.get("name", "").startswith("Recheck required SHA checks")
+        )
+        upload_index = next(
+            index
+            for index, step in enumerate(steps)
+            if command in step.get("run", "") or command in step.get("uses", "")
+        )
+        assert check_index < upload_index
     for name, environment, readiness in (
         ("publish-maven", "maven-central", "MAVEN_CENTRAL_ENVIRONMENT_READY"),
         ("publish-pypi", "pypi", "PYPI_TRUSTED_PUBLISHER_READY"),

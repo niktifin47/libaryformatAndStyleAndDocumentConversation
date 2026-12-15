@@ -306,6 +306,7 @@ def test_signing_fails_before_publishing_if_public_key_or_signature_fails(
     "status",
     [
         b"[GNUPG:] EXPKEYSIG AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+        b"[GNUPG:] EXPSIG AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
         b"[GNUPG:] REVKEYSIG AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
         (
             b"[GNUPG:] VALIDSIG BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB "
@@ -322,6 +323,16 @@ def test_signature_verification_rejects_expired_revoked_or_untrusted_keys(
 ):
     with pytest.raises(ValueError):
         signing_contract["verify_signature_status"](status, "A" * 40)
+
+
+def test_signature_verification_ignores_unused_expired_subkey(signing_contract):
+    status = (
+        b"[GNUPG:] KEYEXPIRED 1577836800\n"
+        b"[GNUPG:] VALIDSIG AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "
+        b"2026-01-01 1767225600 0 4 0 1 10 00 "
+        b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+    )
+    signing_contract["verify_signature_status"](status, "A" * 40)
 
 
 def test_signing_cli_reports_verified_artifacts(
@@ -370,7 +381,11 @@ def test_maven_bundle_dry_run_is_local_only(publisher_contract, signed_release, 
     def unexpected_request(request, timeout):
         raise AssertionError(f"Unexpected network request: {request.full_url}")
 
-    monkeypatch.setitem(publisher_contract["release"].__globals__, "urlopen", unexpected_request)
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        unexpected_request,
+    )
     state_file = tmp_path / "maven-state.json"
     result = publisher_contract["release"](
         release_dir,
@@ -388,6 +403,32 @@ def test_maven_bundle_dry_run_is_local_only(publisher_contract, signed_release, 
     assert result["availabilityState"] == "NOT_PUBLISHED"
     assert result["deploymentId"] is None
     assert "private-key-sentinel" not in state_file.read_text(encoding="utf-8")
+
+
+def test_maven_bundle_is_deterministic_for_restored_signed_artifacts(
+    publisher_contract, signed_release,
+):
+    release_dir, _ = signed_release
+    first, _ = publisher_contract["create_bundle"](release_dir, "0.1")
+    first_digest = publisher_contract["sha256"](first.read_bytes())
+    second, _ = publisher_contract["create_bundle"](release_dir, "0.1")
+    assert publisher_contract["sha256"](second.read_bytes()) == first_digest
+
+
+def test_authenticated_central_requests_reject_redirects(publisher_contract):
+    request = publisher_contract["Request"](
+        "https://central.example.test/upload",
+        headers={"Authorization": "Bearer secret"},
+    )
+    handler = publisher_contract["RejectRedirectHandler"]()
+    assert handler.redirect_request(
+        request,
+        object(),
+        302,
+        "Found",
+        {},
+        "https://attacker.example.test/collect",
+    ) is None
 
 
 def test_maven_publisher_cli_defaults_to_local_preparation(
@@ -483,7 +524,11 @@ def test_central_release_persists_id_verifies_upload_and_waits_for_availability(
             return Response(url, (artifact_directory / filename).read_bytes())
         raise AssertionError(f"Unexpected network request: {url}")
 
-    monkeypatch.setitem(publisher_contract["release"].__globals__, "urlopen", open_request)
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        open_request,
+    )
     state_file = tmp_path / "maven-state.json"
     ledger = publisher_contract["release"](
         release_dir,
@@ -547,7 +592,11 @@ def test_central_resume_never_uploads_or_blindly_releases_again(
             return Response(url, (artifact_directory / url.rsplit("/", 1)[-1]).read_bytes())
         raise AssertionError(f"Unexpected network request: {url}")
 
-    monkeypatch.setitem(publisher_contract["release"].__globals__, "urlopen", open_request)
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        open_request,
+    )
     state_file = tmp_path / "resumed-state.json"
     result = publisher_contract["release"](
         release_dir,
@@ -576,7 +625,11 @@ def test_central_unknown_upload_outcome_is_recorded_and_blocks_retry(
             raise HTTPError(request.full_url, 404, "Not Found", None, None)
         raise URLError("unavailable")
 
-    monkeypatch.setitem(publisher_contract["release"].__globals__, "urlopen", unavailable)
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        unavailable,
+    )
     state_file = tmp_path / "unknown-state.json"
     with pytest.raises(ValueError, match="outcome is unknown"):
         publisher_contract["release"](
@@ -593,6 +646,98 @@ def test_central_unknown_upload_outcome_is_recorded_and_blocks_retry(
     ledger = json.loads(state_file.read_text(encoding="utf-8"))
     assert ledger["deploymentId"] is None
     assert ledger["deploymentState"] == "UPLOAD_OUTCOME_UNKNOWN"
+    with pytest.raises(ValueError, match="outcome is uncertain"):
+        publisher_contract["release"](
+            release_dir,
+            version="0.1",
+            commit=commit,
+            deployment_name="LFASADC-android-0.1",
+            deployment_id=None,
+            publish=True,
+            state_file=state_file,
+            poll_interval=0,
+            timeout=30,
+        )
+
+
+def test_central_rerun_recovers_the_saved_deployment_id(
+    publisher_contract, signed_release, tmp_path, monkeypatch,
+):
+    release_dir, commit = signed_release
+    monkeypatch.setenv("ORG_GRADLE_PROJECT_mavenCentralUsername", "central-user")
+    monkeypatch.setenv("ORG_GRADLE_PROJECT_mavenCentralPassword", "central-password")
+    artifact_directory = (
+        release_dir / "repository" / "io" / "github" / "niktifin47" / "LFASADC-android" / "0.1"
+    )
+    deployment_id = "12345678-1234-5678-9abc-1234567890ab"
+    state_file = tmp_path / "maven-state.json"
+    calls = {"upload": 0, "deployment_status": 0}
+
+    class Response(io.BytesIO):
+        def __init__(self, url, body, status=200):
+            super().__init__(body)
+            self.url = url
+            self.status = status
+
+        def geturl(self):
+            return self.url
+
+    def open_request(request, timeout):
+        url = request.full_url
+        if url.startswith(publisher_contract["API_BASE"] + "/status?"):
+            if "id=00000000-0000-0000-0000-000000000000" in url:
+                raise HTTPError(url, 404, "Not Found", None, None)
+            calls["deployment_status"] += 1
+            if calls["deployment_status"] == 1:
+                raise URLError("response lost")
+            return Response(
+                url,
+                json.dumps({
+                    "deploymentId": deployment_id,
+                    "deploymentState": "PUBLISHED",
+                    "errors": [],
+                }).encode(),
+            )
+        if url.startswith(publisher_contract["API_BASE"] + "/upload?"):
+            calls["upload"] += 1
+            return Response(url, deployment_id.encode("ascii"), 201)
+        if url.startswith(publisher_contract["MAVEN_BASE"]):
+            filename = url.rsplit("/", 1)[-1]
+            return Response(url, (artifact_directory / filename).read_bytes())
+        raise AssertionError(f"Unexpected request: {url}")
+
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        open_request,
+    )
+    with pytest.raises(ValueError, match="Central Portal request failed"):
+        publisher_contract["release"](
+            release_dir,
+            version="0.1",
+            commit=commit,
+            deployment_name="LFASADC-android-0.1",
+            deployment_id=None,
+            publish=True,
+            state_file=state_file,
+            poll_interval=0,
+            timeout=30,
+        )
+    assert json.loads(state_file.read_text(encoding="utf-8"))["deploymentId"] == deployment_id
+
+    result = publisher_contract["release"](
+        release_dir,
+        version="0.1",
+        commit=commit,
+        deployment_name="LFASADC-android-0.1",
+        deployment_id=None,
+        publish=True,
+        state_file=state_file,
+        poll_interval=0,
+        timeout=30,
+    )
+    assert result["availabilityState"] == "AVAILABLE"
+    assert calls["upload"] == 1
 
 
 def test_central_rejects_unauthorized_credentials_before_bundle_upload(
@@ -607,7 +752,11 @@ def test_central_rejects_unauthorized_credentials_before_bundle_upload(
         requests.append(request.full_url)
         raise HTTPError(request.full_url, 401, "Unauthorized", None, None)
 
-    monkeypatch.setitem(publisher_contract["release"].__globals__, "urlopen", unauthorized)
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        unauthorized,
+    )
     with pytest.raises(ValueError, match="HTTP 401"):
         publisher_contract["release"](
             release_dir,
@@ -666,7 +815,11 @@ def test_central_polling_timeout_persists_the_last_known_state(
         def sleep(self, _seconds):
             return None
 
-    monkeypatch.setitem(publisher_contract["release"].__globals__, "urlopen", open_request)
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        open_request,
+    )
     monkeypatch.setitem(publisher_contract["release"].__globals__, "time", Clock())
     state_file = tmp_path / "timed-out-state.json"
     with pytest.raises(ValueError, match="timed out in state PENDING"):
@@ -737,7 +890,11 @@ def test_partial_registry_success_is_reconciled_without_republishing_maven(
             return Response(url, (artifact_directory / url.rsplit("/", 1)[-1]).read_bytes())
         raise AssertionError(f"Unexpected Maven request: {url}")
 
-    monkeypatch.setitem(publisher_contract["release"].__globals__, "urlopen", central_request)
+    monkeypatch.setitem(
+        publisher_contract["release"].__globals__,
+        "open_without_redirect",
+        central_request,
+    )
     central_state = publisher_contract["release"](
         release_dir,
         version="0.1",

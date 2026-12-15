@@ -56,6 +56,7 @@ runs:
             - 'mobile development support/settings.gradle.kts'
             - 'mobile development support/gradle/**'
             - 'mobile development support/gradle.properties'
+            - '.github/workflows/codeql.yml'
           npm:
             - 'test-fixtures/**'
             - 'scripts/check_coverage.py'

@@ -6,18 +6,27 @@ import os
 import re
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 REQUIRED_CHECKS = (
     "CI",
-    "android",
     "coverage-python",
     "quality",
     "Analyze (python)",
+    "Analyze (javascript-typescript)",
 )
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+
+class RejectRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+def open_without_redirect(request: Request, *, timeout: int):
+    return build_opener(RejectRedirectHandler).open(request, timeout=timeout)
 
 
 def required_check_names(*, require_android_codeql: bool = False) -> tuple[str, ...]:
@@ -37,7 +46,7 @@ def fetch_check_runs(repository: str, commit: str, token: str, api_url: str) -> 
         },
     )
     try:
-        with urlopen(request, timeout=20) as response:
+        with open_without_redirect(request, timeout=20) as response:
             if response.status != 200 or response.geturl() != url:
                 raise ValueError("GitHub returned an unexpected check-runs response")
             body = response.read(MAX_RESPONSE_BYTES + 1)
@@ -77,7 +86,10 @@ def require_successful_checks(
         ]
         if not matches:
             raise ValueError(f"Required check {name!r} is missing for the approved commit")
-        latest = max(matches, key=lambda run: str(run.get("created_at", "")))
+        run_ids = [run.get("id") for run in matches]
+        if any(type(run_id) is not int or run_id <= 0 for run_id in run_ids):
+            raise ValueError(f"Required check {name!r} has an invalid check-run ID")
+        latest = max(matches, key=lambda run: run["id"])
         if latest.get("status") != "completed" or latest.get("conclusion") != "success":
             state = latest.get("conclusion") or latest.get("status") or "unknown"
             raise ValueError(f"Required check {name!r} is not successful for the approved commit: {state}")

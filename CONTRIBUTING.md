@@ -72,17 +72,23 @@ Python tag is `v<Python version>`.
 The [manual coordinator](.github/workflows/coordinated-release.yml) accepts
 stable Python `X.Y.Z` and Maven `X.Y` or `X.Y.Z` versions from a clean checkout.
 It requires the dispatch ref and full approved SHA to match, plus an existing
-`v<Python version>` tag pointing to that exact SHA. It verifies all required
-checks on that commit before building or publishing. A tag push alone does not
-publish.
+`v<Python version>` tag pointing to that exact SHA. It builds both platform
+artifact sets, runs all CodeQL languages on that exact SHA, and verifies the
+required check results before either registry publisher starts. A tag push
+alone does not publish.
 
 Before asserting that a version is unused, review PyPI's publication and deleted
 file history and the Central Portal's staged, failed, and published deployments.
 A public 404 cannot establish that a version or filename was never used. If
 either history is unknown, stop rather than passing the confirmation flags.
-For an initial release, provide both unused-version confirmations. For a retry,
-select the appropriate resume input; the workflow reconciles exact artifact
-hashes and does not blindly republish.
+For an initial release, provide both unused-version confirmations. For a
+recovery in a new dispatch, select the prior workflow run ID and attempt along
+with the relevant resume input. A GitHub rerun automatically selects the prior
+attempt. The workflow restores the original distribution bytes, signed Maven
+bundle, manifests, and deployment ledgers; it verifies their commit/version
+identity and hashes before reconciling registry state. An uncertain PyPI upload
+cannot be retried while the exact files remain unavailable unless the
+maintainer explicitly confirms the version history.
 
 ```shell
 python scripts/check_coordinated_release.py --approved-commit FULL_COMMIT_SHA --tag V_PYTHON_VERSION_TAG --python-version PYTHON_VERSION --maven-version MAVEN_VERSION --confirm-pypi-unused --confirm-maven-unused
@@ -172,14 +178,20 @@ read-only permissions and keeps publishing scopes on their individual jobs:
 
 | Jobs | Configured permissions | Required for |
 | --- | --- | --- |
-| `python-distributions`, `windows-app`, Android artifact preparation, and Maven publisher | `contents: read`; Maven secrets are only exposed to publisher steps | Checking out the exact approved SHA and transferring same-run artifacts. |
-| `publish-pypi` | `contents: read`, `id-token: write`, `attestations: write` | [PyPI Trusted Publishing](https://github.com/pypa/gh-action-pypi-publish/blob/7245906fb61fa33a13554f9d5fb856fe61758086/README.md#trusted-publishing) in the `pypi` environment and [attesting the wheel and Windows ZIP](https://github.com/actions/attest/blob/1e69f48acb82d1966a394da916b4c1698aa569d6/README.md#usage). |
+| `python-distributions`, `windows-app`, and Android artifact preparation | `contents: read` | Checking out the exact approved SHA and transferring build artifacts. |
+| `release-codeql` | `actions: read`, `contents: read`, `pull-requests: read`, `security-events: write` | Running Python, Java/Kotlin, and JavaScript/TypeScript analysis on the approved SHA. |
+| `release-checks` | `contents: read`, `checks: read` | Requiring successful exact-SHA CI and CodeQL results. |
+| `release-validation` | `contents: read`, `actions: read` | Validating both builds and restoring identity-bound artifacts during recovery. |
+| `publish-maven` | `contents: read`, `checks: read`, `actions: read` | Rechecking required results after environment approval, verifying Central state, and restoring signed artifacts. |
+| `publish-pypi` | `contents: read`, `checks: read`, `actions: read`, `id-token: write`, `attestations: write` | Rechecking required results after environment approval, PyPI Trusted Publishing in the `pypi` environment, and attesting the wheel and Windows ZIP. |
 | `create-github-release` | `contents: write` | [Creating the GitHub Release and attaching verified assets](https://github.com/softprops/action-gh-release/blob/3bb12739c298aeb8a4eeaf626c5b8d85266b0e65/README.md#permissions). |
 
 Each job-level permission block replaces the workflow default. Build and
-consumer jobs receive no registry credentials. Artifacts are transferred
-[within the same run](https://github.com/actions/download-artifact/blob/d3f86a106a0bac45b974a628896c90dbdf5c8093/README.md),
-so the workflow does not grant an `actions` scope.
+consumer jobs receive no registry credentials. `actions: read` is limited to
+the release validation and publishing jobs so they can restore artifacts and
+state from a specifically selected earlier run; it grants no Actions write
+permission. The GitHub Release job consumes a same-run artifact and does not
+need an `actions` scope.
 
 Attest the wheel and Windows ZIP in separate required steps after downloading
 them and before PyPI publication. The release fails if either subject is
