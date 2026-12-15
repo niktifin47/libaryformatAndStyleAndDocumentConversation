@@ -40,10 +40,11 @@ peer system.
 Python and npm library-defined conversion errors extend `ApiFormatFixError`.
 Python's parse, resource, unsupported-format, and invalid-option errors also
 inherit `ValueError`; `MissingDependencyError` also inherits `ImportError`.
-This hierarchy does not guarantee that native argument, filesystem, decoding,
-or runtime errors are wrapped: callers can still receive Python `TypeError`,
-`ValueError`, or `OSError`, and npm can still receive native JavaScript type or
-filesystem errors. Android's library conversion errors inherit
+This hierarchy does not guarantee that native argument, filesystem, or runtime
+errors are wrapped: callers can still receive Python `TypeError`, `ValueError`,
+or `OSError`, and npm can still receive native JavaScript type or filesystem
+errors. Malformed text input remains covered by the strict typed UTF-8
+contract described below. Android's library conversion errors inherit
 `IllegalArgumentException`, and parse errors retain their underlying cause.
 
 Resource-limit fields are positive integers when set. Unset fields retain
