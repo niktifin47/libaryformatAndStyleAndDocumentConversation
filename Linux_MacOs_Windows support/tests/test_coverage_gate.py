@@ -1030,6 +1030,7 @@ def test_coordinated_release_requires_explicit_identity_and_external_readiness()
     gate = next(step for step in preflight if step.get("name", "").startswith("Validate release approval"))
     assert "MAVEN_CENTRAL_ENVIRONMENT_READY" in gate["env"]
     assert "PYPI_TRUSTED_PUBLISHER_READY" in gate["env"]
+    assert "require-android-codeql" in gate["run"]
     for name, environment, readiness in (
         ("publish-maven", "maven-central", "MAVEN_CENTRAL_ENVIRONMENT_READY"),
         ("publish-pypi", "pypi", "PYPI_TRUSTED_PUBLISHER_READY"),
