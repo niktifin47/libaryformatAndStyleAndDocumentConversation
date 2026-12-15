@@ -215,11 +215,11 @@ def main() -> int:
     parser.add_argument("--commit", required=True)
     args = parser.parse_args()
     try:
-        fingerprint = sign_release_directory(args.release_dir, args.version, args.commit)
+        sign_release_directory(args.release_dir, args.version, args.commit)
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
         print(f"Maven signing failed:\n{error}", file=sys.stderr)
         return 1
-    print(f"Maven artifacts signed and verified with public key {fingerprint}.")
+    print("Maven artifacts signed and verified.")
     return 0
 
 
