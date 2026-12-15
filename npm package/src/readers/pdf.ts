@@ -9,6 +9,10 @@ import { codePointLength } from "../text.ts";
 
 const ENCRYPTED = "Could not read PDF document: encrypted PDFs are not supported.";
 
+export function normalizePdfDataUrl(directory: string): string {
+  return `${directory.replaceAll("\\", "/").replace(/\/+$/, "")}/`;
+}
+
 function validateEnvelope(data: Uint8Array): void {
   const header = Buffer.from(data.subarray(0, 1024)).toString("latin1");
   const trailer = Buffer.from(data.subarray(Math.max(0, data.length - 1024))).toString("latin1");
@@ -28,11 +32,13 @@ export async function readPdf(data: Uint8Array, limits?: ResourceLimits | null):
     "Reading PDF",
     "pdfjs-dist",
   );
-  const standardFontDataUrl = fileURLToPath(
-    new URL(
-      "../../standard_fonts/",
-      import.meta.resolve("pdfjs-dist/legacy/build/pdf.mjs"),
-    ),
+  const standardFontDataUrl = normalizePdfDataUrl(
+    fileURLToPath(
+      new URL(
+        "../../standard_fonts/",
+        import.meta.resolve("pdfjs-dist/legacy/build/pdf.mjs"),
+      ),
+    )
   );
 
   // isEvalSupported only exists in pdfjs-dist 5.x; it is disabled there to avoid dynamic code evaluation.

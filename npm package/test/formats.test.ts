@@ -18,6 +18,7 @@ import {
   formatContent,
   formatFile,
 } from "../src/index.ts";
+import { normalizePdfDataUrl } from "../src/readers/pdf.ts";
 import {
   blockPackages,
   docx,
@@ -822,6 +823,17 @@ test("RTF input respects maxInputBytes", async () => {
 });
 
 // --- PDF ---
+
+test("PDF data directories use a trailing forward slash on every platform", () => {
+  assert.equal(
+    normalizePdfDataUrl("C:\\workspace\\pdfjs-dist\\standard_fonts\\"),
+    "C:/workspace/pdfjs-dist/standard_fonts/",
+  );
+  assert.equal(
+    normalizePdfDataUrl("/workspace/pdfjs-dist/standard_fonts/"),
+    "/workspace/pdfjs-dist/standard_fonts/",
+  );
+});
 
 test("PDF output and input round-trip text", async () => {
   const pdf = await formatContent("# Summary\n\n- First item\n\nParagraph text.", ".md", ".pdf", {

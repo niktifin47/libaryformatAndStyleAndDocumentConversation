@@ -7,8 +7,12 @@ import { fileURLToPath } from "node:url";
 import { strToU8, zipSync } from "fflate";
 import PDFDocument from "pdfkit";
 
-export const standardFontDataUrl = fileURLToPath(
-  new URL("../node_modules/pdfjs-dist/standard_fonts/", import.meta.url),
+import { normalizePdfDataUrl } from "../src/readers/pdf.ts";
+
+export const standardFontDataUrl = normalizePdfDataUrl(
+  fileURLToPath(
+    new URL("../node_modules/pdfjs-dist/standard_fonts/", import.meta.url),
+  ),
 );
 
 // Hidden-character warnings are expected in tests; keep them out of the test output.
