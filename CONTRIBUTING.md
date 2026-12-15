@@ -350,6 +350,38 @@ preserve existing HTML appearance. Device testing, higher coverage gates and
 publication remain separate work. No milestone is automatically closed by
 these local results.
 
+Objective W contract verification extends that evidence:
+
+- **W01:** oversized `Heading2147483648` styles are contextual
+  `DocumentParseException` failures with `NumberFormatException` retained;
+  normal and nonstandard heading styles keep their documented fallback.
+- **W02:** ordered starts and separate numbering groups survive opt-in cleanup
+  in Markdown, HTML, DOCX, and PDF.
+- **W03:** changing only `headingSizePt` leaves Android HTML's browser heading
+  scale unchanged while body text honors `fontSizePt`; DOCX/PDF retain the custom
+  heading size. This is a documented compatibility decision, not an untracked
+  implementation loss.
+- **W04:** XML-forbidden controls and unpaired surrogates are rejected with
+  cleanup disabled, cleanup runs before validation, and generated XML parts are
+  independently parsed.
+- **W05:** mixed supported and unsupported PDF glyphs retain supported neighbors
+  and use the existing placeholder policy; embedding and shaping remain
+  separate decisions.
+- **W06:** positive finite extreme font sizes remain accepted. Public style
+  options do not expose arbitrary margin, paragraph-spacing, or indentation
+  caps, so layout policy is not silently expanded.
+- **W07 / K08:** empty and whitespace-only text produce explicit Markdown,
+  HTML, DOCX, and PDF results and remain empty when the generated containers
+  are read back.
+- **W08 / K07:** input-byte limits are checked before extracted-text limits, and
+  PDF page limits are checked before extracted-text limits. Exact supplementary
+  Unicode code-point boundaries remain accepted.
+- **W09 / K11:** unsupported Android formats remain gated through capability
+  discovery, inspection, built-in presets, and custom-template overloads.
+- **W10:** a separate application compiles Kotlin and Java callers against the
+  built release AAR and exercises options, errors, capabilities, and conversions.
+  This is not evidence of Maven Central publication or POM/signature validity.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
