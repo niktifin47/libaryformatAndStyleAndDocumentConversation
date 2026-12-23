@@ -5,7 +5,7 @@
 - **ZIP limits are partial guardrails.** ZIP archives are limited to 10,000 entries and a 16 MiB central directory; any entry with a compression ratio above 900:1 is rejected. XML nesting is limited to 256 levels in DOCX/ODT, HTML nesting to 512 elements, and Python/npm RTF group nesting to 256 with control words no longer than 32 characters. Android does not read ODT, HTML, or RTF input.
 - **ResourceLimits are guardrails, not a sandbox.** They can reject oversized inputs/pages/text, but they do not guarantee bounded intermediate allocations for every parser or format. In particular, PDF page and text limits are checked after the PDF library has opened the file; they do not bound initial parser memory or CPU.
 - **Hidden-character scanning is not malware detection.** Findings highlight suspicious invisible/control characters for review; cleanup is opt-in. The library does not verify authenticity, detect exploits, or inspect images/signatures/embedded objects.
-- **Path safety is the caller's responsibility.** `format_file` uses supplied paths; applications exposed to untrusted path input must constrain paths to allowed directories.
+- **Path safety is the caller's responsibility.** File conversion uses supplied paths; applications exposed to untrusted path input must constrain paths to allowed directories and protect temporary files.
 
 ## Safe usage recommendations
 - Set max_input_bytes, max_pdf_pages, max_text_chars, max_decompressed_bytes, and max_total_decompressed_bytes when appropriate for untrusted inputs.
@@ -24,8 +24,8 @@ ODT, or HTML, so those input checks do not apply there.
 | Area | Existing evidence | Remaining investigation |
 | --- | --- | --- |
 | ZIP limits | Python and npm exercise entry count, total-decompressed size, and compression ratio immediately below, at, and above their limits for DOCX and ODT; Android exercises those boundaries for DOCX. All three check central-directory size boundaries for DOCX and reject the tested truncated compressed document entry. | Review malformed metadata differences below; the ratio fixture verifies its compressed size before checking the limit. |
-| XML | Python and npm test depths 255, 256 and 257 for DOCX document, styles and numbering XML and ODT content XML. Android tests those depths for document and numbering XML; it does not parse styles. Python and npm reject malformed and prematurely ended DOCX document, styles and numbering XML and ODT content XML. Android rejects the tested incomplete tag. | Investigate Android's premature EOF behavior below; other package parts are not covered by these focused depth tests. |
-| Per-part limits | Python tests an oversized XML part without inflating it; Python, npm, and Android check DOCX styles and numbering independently below, at, and above the per-part limit. | Preserve these independent checks when changing package readers. |
+| XML | Python and npm test depths 255, 256 and 257 for DOCX document, styles and numbering XML and ODT content XML. Android tests those depths for document and numbering XML; it does not parse styles. All three reject the tested malformed and prematurely ended parsed DOCX XML. | Other package parts are not covered by these focused depth tests. |
+| Per-part limits | Python tests an oversized XML part without inflating it; Python, npm, and Android check DOCX styles and numbering independently below, at, and above the per-part limit. Android also checks document XML at those boundaries. | Preserve these independent checks when changing package readers. |
 | ODT | Python and npm check nested spans, whitespace, tabs, and line breaks with exact archive resource limits and reject limits one byte too small. Both also check bounded space expansion. | Preserve whitespace and resource-limit checks together. |
 | RTF | Python and npm test code pages, unknown-page fallback, group and control-word limits, deterministic generated inputs, escaped braces with a nested hidden destination, and Unicode controls with explicit expected text. | Review the recorded nested code-page transition difference below. |
 | HTML | Python and npm test depths 511 and 512 and rejection at 513, malformed nesting, and deterministic generated inputs. Python additionally checks void elements. An unclosed script suppresses the remaining input in the tested case. | Preserve explicit depth errors and the recorded extraction behavior; these cases do not cover every malformed tree. |
@@ -40,25 +40,27 @@ the remaining cases are defects. Reuse existing tests and record reproducible
 differences before proposing compatibility changes.
 
 For a DOCX containing two `word/document.xml` entries, the Python, npm, and
-Android tests currently observe text from the last entry. Python and npm
-likewise observe the last `content.xml` entry in the tested ODT. These are
-observations, not guarantees for other duplicate parts or malformed archives;
-callers needing an unambiguous archive should reject duplicate names.
+Android tests currently observe text from the last entry. Android tests both
+orders for document and numbering entries: the last local entry is used.
+Duplicate styles are not parsed, but each duplicate part counts toward the
+per-part and total limits. Python and npm likewise observe the last
+`content.xml` entry in the tested ODT. These are observations, not guarantees
+for malformed archives; callers needing an unambiguous archive should reject
+duplicate names.
 
-On the tested Android Robolectric parser, a DOCX document or numbering part
-containing `<root><child>` reaches EOF without a parse error: the document part
-produces empty output and the numbering part leaves the document text intact.
-Python and npm reject the same incomplete XML in these parts. This is a
-reproducible compatibility difference, not evidence about every Android XML
-provider. Decide whether to reject it in a separate compatibility change.
+Earlier Android revisions accepted a document or numbering part containing
+`<root><child>` at EOF. The reader now rejects that incomplete XML with
+`DocumentParseException`, while styles remain unparsed. The Robolectric tests
+also cover empty XML, mismatched tags, and multiple roots.
 
 For the tested ZIPs, an inconsistent per-disk entry count was accepted by
 Python 3.14.7 but rejected by npm and Android. A central-directory offset
 incremented by one byte produced a bare `ValueError` for Python DOCX, a
-`DocumentParseError` for Python ODT, a parse error in npm, and was accepted by
-Android DOCX. All three rejected the tested damaged directory signature. These
-are observations, not a general validation guarantee; investigate error
-normalization separately.
+`DocumentParseError` for Python ODT, and a parse error in npm. Android now
+rejects the tested inconsistent offset, entry sizes, CRC, method, and local
+header metadata. All three rejected the tested damaged directory signature.
+These are observations, not a general validation guarantee; investigate
+Python error normalization separately.
 
 For the RTF input `{\rtf1\ansi\ansicpg1252 \'e9 {\ansicpg1251 \'cf} \'e9}`,
 Python with striprtf 0.0.35 produced `é П й`, while npm on Node 26.13.1
@@ -67,9 +69,9 @@ record these observations; they do not establish which interpretation is
 correct. Android does not support RTF input. Decide the intended scoped
 code-page behavior before changing either reader.
 
-These checks do not establish when the differences arose, so they do not
-establish regressions. Keep compatibility unchanged in this test inventory;
-evaluate any parsing or error-contract changes separately.
+These checks do not establish when the remaining cross-platform differences
+arose. Apart from the explicitly described Android hardening, this inventory
+does not change those parsing or error contracts.
 
 ## Android DOCX XML and HTML regression evidence
 
@@ -87,6 +89,38 @@ The V08 HTML regression checks exact heading, paragraph, unordered-list and
 ordered-list output for tags, quotes, ampersands and entity-looking text.
 Input stays escaped text through both text and context-taking entry points.
 Android HTML input remains unsupported.
+
+Malformed DOCX XML and ZIP error summaries do not include parser messages.
+Underlying causes may still contain input data and must not be exposed in logs
+or user-facing diagnostics without appropriate protection. Android file
+conversion and its destination-replacement limitations are described in the
+[integration guide](ANDROID_INTEGRATION.md#file-conversion).
+
+### Objective V case map
+
+| Case and owner | Android regression evidence |
+| --- | --- |
+| V01 [#365](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/365) | Harmless local-file and loopback entity/DTD sentinels for both parsed XML parts. |
+| V02 [#201](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/201) | Truncated headers and payloads, invalid names, unsupported methods and inconsistent ZIP metadata. |
+| V03 [#202](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/202) | Both duplicate orders for document, numbering and styles, with per-part and total accounting. |
+| V04 [#203](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/203), [#204](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/204) | Parsed XML depth 255/256/257 and malformed or prematurely ended XML. |
+| V05 [#205](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/205), [#200](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/200) | Document, styles and numbering per-part boundaries and total ZIP-entry accounting. |
+| V06 [#283](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/283) | Strict UTF-8 failures for byte conversion, inspection and file-buffer boundaries. |
+| V07 [#282](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/282) | Byte and code-point limits for ASCII, supplementary characters, combining sequences and empty input. |
+| V08 [#221](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/221) | Exact escaped HTML in headings, paragraphs and lists. |
+| V09 [#366](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/366) | File conversion, stream failures, cleanup and destination preservation. |
+| V10 [#367](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/367) | The bounded suite below and a seeded XML depth-guard removal. |
+
+From `mobile development support`, run the bounded JVM suite:
+
+```shell
+./gradlew :android:testDebugUnitTest --tests 'com.niktifin47.apiformatfix.ApiFormatFixTest' --tests 'com.niktifin47.apiformatfix.AtomicFileConversionTest' --tests 'com.niktifin47.apiformatfix.HtmlSnapshotTest' --no-daemon --console=plain
+```
+
+In a local seeded check, removing the document XML depth guard made the hostile
+fixture test fail; the guard was restored. The fixtures and configured
+boundaries are deterministic, but these tests do not establish a CPU or memory
+sandbox. Android device coverage remains separate from Robolectric.
 
 ## PDF isolation example
 

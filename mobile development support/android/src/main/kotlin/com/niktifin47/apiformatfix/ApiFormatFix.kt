@@ -1,6 +1,8 @@
 package com.niktifin47.apiformatfix
 
 import android.content.Context
+import android.system.ErrnoException
+import android.system.Os
 import android.util.Xml
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -13,7 +15,10 @@ import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.Writer
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -32,6 +37,34 @@ private const val MAX_ZIP_COMPRESSION_RATIO = 900L
 private const val MAX_ZIP_ENTRIES = 10_000
 private const val MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024
 private const val MAX_XML_NESTING_DEPTH = 256
+
+internal fun writeFileAtomically(
+    destination: File,
+    data: ByteArray,
+    removeTemporary: (File) -> Boolean = { it.delete() },
+    openOutput: (File) -> OutputStream = { it.outputStream() },
+) {
+    val target = destination.absoluteFile
+    val parent = target.parentFile ?: throw IOException("Output file must have a parent directory.")
+    val temporary = File.createTempFile(".api-format-fix-", ".tmp", parent)
+    try {
+        openOutput(temporary).use { it.write(data) }
+        try {
+            Os.rename(temporary.path, target.path)
+        } catch (error: ErrnoException) {
+            throw IOException("Could not replace the output file.", error)
+        }
+    } catch (error: Throwable) {
+        try {
+            if (!removeTemporary(temporary) && temporary.exists()) {
+                error.addSuppressed(IOException("Could not remove the temporary output file."))
+            }
+        } catch (cleanupError: SecurityException) {
+            error.addSuppressed(cleanupError)
+        }
+        throw error
+    }
+}
 
 /**
  * Caller-supplied limits on input bytes, extracted text, PDF pages, and archive expansion.
@@ -128,6 +161,15 @@ private data class NumberingList(
 )
 
 private data class DocumentStyle(val template: FormatTemplate, val colors: FormatColorScheme)
+
+private data class DocxZipEntry(
+    val name: String,
+    val offset: Int,
+    val method: Int,
+    val compressedSize: Long,
+    val uncompressedSize: Long,
+    val crc: Long,
+)
 
 /** Convert and inspect extracted document text in an Android application. */
 object ApiFormatFix {
@@ -332,6 +374,59 @@ object ApiFormatFix {
         resourceLimits,
         removeHiddenCharacters,
     )
+
+    /**
+     * Convert a file using its extension and atomically replace [outputFile] after
+     * conversion and writing succeed. Inputs and outputs are buffered in memory.
+     * Callers must constrain untrusted paths and handle I/O errors.
+     */
+    @JvmStatic
+    fun formatFile(
+        context: Context,
+        inputFile: File,
+        outputFile: File,
+        preset: String = "formal",
+        colorScheme: String? = null,
+        resourceLimits: ResourceLimits? = null,
+        removeHiddenCharacters: Boolean = false,
+    ) {
+        val inputFormat = inputFile.extension
+        val outputFormat = outputFile.extension
+        val suffix = normalizeSuffix(inputFormat)
+        val inputData = readFileInput(inputFile.inputStream(), suffix, resourceLimits)
+        val result = formatContent(
+            context, inputData, inputFormat, outputFormat, preset, colorScheme,
+            resourceLimits, removeHiddenCharacters,
+        )
+        writeFileAtomically(outputFile, result)
+    }
+
+    @JvmSynthetic
+    internal fun readFileInput(
+        input: InputStream,
+        suffix: String,
+        resourceLimits: ResourceLimits?,
+    ): ByteArray =
+        input.use {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var total = 0L
+            val maximum = resourceLimits?.maxInputBytes
+            while (true) {
+                val remaining = maximum?.minus(total)
+                val readSize = if (remaining != null && remaining < buffer.size) {
+                    (remaining + 1).toInt()
+                } else {
+                    buffer.size
+                }
+                val count = it.read(buffer, 0, readSize)
+                if (count < 0) break
+                total += count
+                checkInputSize(total, suffix, resourceLimits)
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
 
     /** Convert bytes with a custom template and optional custom colors. */
     @JvmStatic
@@ -796,7 +891,7 @@ ${output.joinToString("\n")}
     }
 
     private fun parseDocx(data: ByteArray, limits: ResourceLimits?): List<DocumentBlock> {
-        validateZipDirectory(data)
+        val entries = validateZipDirectory(data)
         var documentXml: ByteArray? = null
         var numberingXml: ByteArray? = null
         var totalDecompressedBytes = 0L
@@ -805,38 +900,48 @@ ${output.joinToString("\n")}
             ZipInputStream(ByteArrayInputStream(data)).use { zip ->
                 var entryCount = 0
                 while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (++entryCount > MAX_ZIP_ENTRIES) throw zipEntryLimit()
+                    val entry = try {
+                        zip.nextEntry
+                    } catch (error: IllegalArgumentException) {
+                        throw DocumentParseException("Could not read DOCX document: invalid ZIP entry.", error)
+                    } ?: break
+                    val expected = entries.getOrNull(entryCount++)
+                        ?: throw DocumentParseException(
+                            "Could not read DOCX document: inconsistent ZIP entry count.",
+                        )
+                    if (entry.name != expected.name || entry.method != expected.method) {
+                        throw DocumentParseException(
+                            "Could not read DOCX document: inconsistent ZIP entry metadata.",
+                        )
+                    }
                     val retained = entry.name == "word/document.xml" ||
                         entry.name == "word/numbering.xml"
                     val sizeLimited = retained || entry.name == "word/styles.xml"
-                    if (totalLimit != null) {
-                        val (contents, entrySize) = readEntry(
-                            zip,
-                            if (sizeLimited) limits?.maxDecompressedBytes else null,
-                            totalLimit,
-                            totalDecompressedBytes,
-                            retained,
+                    val (contents, entrySize) = readEntry(
+                        zip,
+                        if (sizeLimited) limits?.maxDecompressedBytes else null,
+                        totalLimit,
+                        totalDecompressedBytes,
+                        retained,
+                        expected.uncompressedSize,
+                    )
+                    if (entry.compressedSize != expected.compressedSize || entry.crc != expected.crc) {
+                        throw DocumentParseException(
+                            "Could not read DOCX document: inconsistent ZIP entry metadata.",
                         )
-                        totalDecompressedBytes += entrySize
-                        when (entry.name) {
-                            "word/document.xml" -> documentXml = contents
-                            "word/numbering.xml" -> numberingXml = contents
-                        }
-                    } else {
-                        when (entry.name) {
-                            "word/document.xml" ->
-                                documentXml = readEntry(zip, limits?.maxDecompressedBytes).first
-                            "word/numbering.xml" ->
-                                numberingXml = readEntry(zip, limits?.maxDecompressedBytes).first
-                            "word/styles.xml" ->
-                                readEntry(zip, limits?.maxDecompressedBytes, retain = false)
-                        }
                     }
+                    totalDecompressedBytes += entrySize
+                    when (entry.name) {
+                        "word/document.xml" -> documentXml = contents
+                        "word/numbering.xml" -> numberingXml = contents
+                    }
+                }
+                if (entryCount != entries.size) {
+                    throw DocumentParseException("Could not read DOCX document: inconsistent ZIP entry count.")
                 }
             }
         } catch (error: IOException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: invalid ZIP archive.", error)
         }
         val xml = documentXml
             ?: throw DocumentParseException("Could not read DOCX document: missing word/document.xml.")
@@ -855,6 +960,7 @@ ${output.joinToString("\n")}
             var numId: String? = null
             var numberingLevel = 0
             var paragraphStyle = ""
+            var rootClosed = false
             var paragraphText = StringBuilder()
             fun appendParagraphText(text: String) {
                 extractedChars += text.codePointCount(0, text.length)
@@ -865,6 +971,9 @@ ${output.joinToString("\n")}
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
+                        if (parser.depth == 1 && rootClosed) {
+                            throw XmlPullParserException("Multiple DOCX XML roots.")
+                        }
                         checkXmlDepth(parser)
                         when (parser.name) {
                             "p" -> {
@@ -963,13 +1072,15 @@ ${output.joinToString("\n")}
                         }
                     }
                 }
+                if (event == XmlPullParser.END_TAG && parser.depth == 1) rootClosed = true
                 event = parser.next()
             }
+            requireClosedXmlRoot(rootClosed)
             return blocks
         } catch (error: XmlPullParserException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: invalid XML.", error)
         } catch (error: IOException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: error reading XML.", error)
         }
     }
 
@@ -989,9 +1100,13 @@ ${output.joinToString("\n")}
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
             parser.setInput(ByteArrayInputStream(xml), "UTF-8")
             var event = parser.eventType
+            var rootClosed = false
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
+                        if (parser.depth == 1 && rootClosed) {
+                            throw XmlPullParserException("Multiple DOCX XML roots.")
+                        }
                         checkXmlDepth(parser)
                         when (parser.name) {
                             "abstractNum" -> {
@@ -1092,17 +1207,19 @@ ${output.joinToString("\n")}
                         "abstractNum" -> abstractId = null
                     }
                 }
+                if (event == XmlPullParser.END_TAG && parser.depth == 1) rootClosed = true
                 event = parser.next()
             }
+            requireClosedXmlRoot(rootClosed)
         } catch (error: XmlPullParserException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: invalid XML.", error)
         } catch (error: IOException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: error reading XML.", error)
         }
         return resolved
     }
 
-    private fun validateZipDirectory(data: ByteArray) {
+    private fun validateZipDirectory(data: ByteArray): List<DocxZipEntry> {
         if (data.size < 22) {
             throw DocumentParseException(
                 "Could not read DOCX document: truncated ZIP archive (missing end record).",
@@ -1134,6 +1251,7 @@ ${output.joinToString("\n")}
 
         var entryCount = readZipUInt16(data, endOffset + 10)
         var directorySize = readZipUInt32(data, endOffset + 12)
+        var directoryOffset = readZipUInt32(data, endOffset + 16)
         var directoryEnd = endOffset
         val locatorOffset = endOffset - 20
         if (locatorOffset >= 0 && readZipUInt32(data, locatorOffset) == 0x07064b50L) {
@@ -1154,6 +1272,7 @@ ${output.joinToString("\n")}
                 entryCount = readZipUInt64(data, candidate + 32)
                     .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 directorySize = readZipUInt64(data, candidate + 40)
+                directoryOffset = readZipUInt64(data, candidate + 48)
                 break
             }
             if (zip64Offset < 0) {
@@ -1174,7 +1293,7 @@ ${output.joinToString("\n")}
             )
         }
         val directoryStart = directoryEnd - directorySize.toInt()
-        if (directoryStart < 0) {
+        if (directoryStart < 0 || directoryOffset != directoryStart.toLong()) {
             throw DocumentParseException(
                 "Could not read DOCX document: malformed ZIP central directory.",
             )
@@ -1182,6 +1301,7 @@ ${output.joinToString("\n")}
 
         var offset = directoryStart
         var actualEntries = 0
+        val entries = mutableListOf<DocxZipEntry>()
         while (offset < directoryEnd) {
             val remaining = directoryEnd - offset
             if (remaining < 4) {
@@ -1203,17 +1323,58 @@ ${output.joinToString("\n")}
                 )
             }
             val nameLength = readZipUInt16(data, offset + 28)
-            val recordSize =
-                46 + nameLength +
-                    readZipUInt16(data, offset + 30) +
-                    readZipUInt16(data, offset + 32)
+            val extraLength = readZipUInt16(data, offset + 30)
+            val recordSize = 46 + nameLength + extraLength + readZipUInt16(data, offset + 32)
             val nextOffset = offset.toLong() + recordSize
             if (nextOffset > directoryEnd) {
                 throw DocumentParseException(
                     "Could not read DOCX document: truncated ZIP central directory.",
                 )
             }
-            checkZipCompressionRatio(data, offset, nameLength)
+            checkZipCompressionRatio(data, offset)
+            val flags = readZipUInt16(data, offset + 8)
+            val method = readZipUInt16(data, offset + 10)
+            if (flags and 1 != 0 || method !in setOf(0, 8)) {
+                throw DocumentParseException(
+                    "Could not read DOCX document: unsupported ZIP entry.",
+                )
+            }
+            val localOffset = zipLocalHeaderOffset(data, offset, nameLength, extraLength)
+            if (localOffset > directoryStart.toLong() - 30) {
+                throw DocumentParseException("Could not read DOCX document: malformed ZIP local header.")
+            }
+            val local = localOffset.toInt()
+            val localNameLength = readZipUInt16(data, local + 26)
+            val localExtraLength = readZipUInt16(data, local + 28)
+            val dataStart = local.toLong() + 30 + localNameLength + localExtraLength
+            val compressedSize = readZipUInt32(data, offset + 20)
+            if (
+                readZipUInt32(data, local) != 0x04034b50L ||
+                readZipUInt16(data, local + 6) != flags ||
+                readZipUInt16(data, local + 8) != method ||
+                localNameLength != nameLength ||
+                dataStart + compressedSize > directoryStart ||
+                !(0 until nameLength).all { data[local + 30 + it] == data[offset + 46 + it] }
+            ) {
+                throw DocumentParseException("Could not read DOCX document: inconsistent ZIP entry metadata.")
+            }
+            val name = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(data, offset + 46, nameLength))
+                    .toString()
+            } catch (error: CharacterCodingException) {
+                throw DocumentParseException("Could not read DOCX document: invalid ZIP entry name.", error)
+            }
+            entries += DocxZipEntry(
+                name,
+                local,
+                method,
+                compressedSize,
+                readZipUInt32(data, offset + 24),
+                readZipUInt32(data, offset + 16),
+            )
             offset = nextOffset.toInt()
             actualEntries++
             if (actualEntries > MAX_ZIP_ENTRIES) throw zipEntryLimit()
@@ -1223,9 +1384,30 @@ ${output.joinToString("\n")}
                 "Could not read DOCX document: inconsistent ZIP central directory.",
             )
         }
+        val ordered = entries.sortedBy { it.offset }
+        if (ordered.zipWithNext().any { (first, second) -> first.offset == second.offset }) {
+            throw DocumentParseException("Could not read DOCX document: duplicate ZIP local header offsets.")
+        }
+        return ordered
     }
 
-    private fun checkZipCompressionRatio(data: ByteArray, offset: Int, nameLength: Int) {
+    private fun zipLocalHeaderOffset(data: ByteArray, offset: Int, nameLength: Int, extraLength: Int): Long {
+        val localOffset = readZipUInt32(data, offset + 42)
+        if (localOffset != 0xffffffffL) return localOffset
+        var extra = offset + 46 + nameLength
+        val end = extra + extraLength
+        while (extra + 4 <= end) {
+            val size = readZipUInt16(data, extra + 2)
+            if (extra + 4 + size > end) break
+            if (readZipUInt16(data, extra) == 1 && size >= 8) {
+                return readZipUInt64(data, extra + 4)
+            }
+            extra += 4 + size
+        }
+        throw DocumentParseException("Could not read DOCX document: malformed ZIP64 entry offset.")
+    }
+
+    private fun checkZipCompressionRatio(data: ByteArray, offset: Int) {
         val compressedSize = readZipUInt32(data, offset + 20)
         val uncompressedSize = readZipUInt32(data, offset + 24)
         if (compressedSize == 0xffffffffL || uncompressedSize == 0xffffffffL) {
@@ -1237,12 +1419,15 @@ ${output.joinToString("\n")}
             uncompressedSize > 0 &&
             (compressedSize == 0L || uncompressedSize > compressedSize * MAX_ZIP_COMPRESSION_RATIO)
         ) {
-            val name = String(data, offset + 46, nameLength, Charsets.UTF_8)
             throw ResourceLimitException(
-                "DOCX part $name exceeds the maximum ZIP compression ratio " +
+                "DOCX ZIP entry exceeds the maximum ZIP compression ratio " +
                     "($MAX_ZIP_COMPRESSION_RATIO:1).",
             )
         }
+    }
+
+    private fun requireClosedXmlRoot(rootClosed: Boolean) {
+        if (!rootClosed) throw XmlPullParserException("Unexpected end of DOCX XML.")
     }
 
     private fun checkXmlDepth(parser: XmlPullParser) {
@@ -1275,6 +1460,7 @@ ${output.joinToString("\n")}
         maximumTotalBytes: Long? = null,
         totalBeforeEntry: Long = 0,
         retain: Boolean = true,
+        expectedBytes: Long,
     ): Pair<ByteArray, Long> {
         val output = if (retain) ByteArrayOutputStream() else null
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -1283,6 +1469,9 @@ ${output.joinToString("\n")}
             val count = zip.read(buffer)
             if (count < 0) break
             val nextTotal = total + count
+            if (nextTotal > expectedBytes) {
+                throw DocumentParseException("Could not read DOCX document: inconsistent ZIP entry size.")
+            }
             if (maximumBytes != null && nextTotal > maximumBytes) {
                 throw ResourceLimitException(
                     "DOCX input exceeds configured maxDecompressedBytes ($maximumBytes).",
@@ -1298,6 +1487,9 @@ ${output.joinToString("\n")}
             }
             total = nextTotal
             output?.write(buffer, 0, count)
+        }
+        if (total != expectedBytes) {
+            throw DocumentParseException("Could not read DOCX document: inconsistent ZIP entry size.")
         }
         return (output?.toByteArray() ?: ByteArray(0)) to total
     }
