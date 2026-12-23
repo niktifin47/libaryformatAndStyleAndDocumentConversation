@@ -84,6 +84,14 @@ fi
 The CLI does not offer rollback. Staging keeps partial results separate
 without changing the existing behavior for callers who keep completed files.
 
+Both CLIs plan the batch before processing inputs sequentially. Conversion is
+not streaming: input, parsed content, and output can occupy memory together,
+and allocators may retain memory between files. With hidden-character cleanup
+disabled, file-to-file conversion also inspects the input before converting
+it. `--max-input-bytes` limits input bytes, not total process memory or output
+size. See [performance measurements](PERFORMANCE.md) for reproducible probes
+and their limitations.
+
 ## Machine-readable errors
 
 ```sh
