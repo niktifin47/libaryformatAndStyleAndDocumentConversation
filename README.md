@@ -206,6 +206,10 @@ val pdf = ApiFormatFix.formatContent(
 ```
 
 Text input/output uses `formatText`; `formatContent` handles byte input and output, including DOCX and PDF. PDF support uses PDFBox Android.
+`formatFile(context, inputFile, outputFile)` infers formats from file extensions
+and replaces the destination only after conversion and temporary-file writing
+succeed. See [Android file handling](docs/ANDROID_INTEGRATION.md#file-conversion)
+for memory, path, and durability limitations.
 Android DOCX output rejects XML-forbidden controls and unpaired surrogates with
 `DocumentParseException`. Opt-in hidden-character cleanup runs first, preserves
 list starts/restarts, and does not silently sanitize characters outside its

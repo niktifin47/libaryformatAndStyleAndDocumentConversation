@@ -46,6 +46,13 @@ or `OSError`, and npm can still receive native JavaScript type or filesystem
 errors. Malformed text input remains covered by the strict typed UTF-8
 contract described below. Android's library conversion errors inherit
 `IllegalArgumentException`, and parse errors retain their underlying cause.
+Android DOCX XML and ZIP error summaries omit parser messages, but underlying
+causes and stack traces can still contain document data; do not expose them to
+untrusted users.
+
+Android `formatFile` can also raise `IOException` for file operations. Its
+destination replacement and buffering limitations are described in the
+[Android integration guide](ANDROID_INTEGRATION.md#file-conversion).
 
 Resource-limit fields are positive integers when set. Unset fields retain
 built-in safeguards. `maxInputBytes` counts UTF-8 bytes for string input, while

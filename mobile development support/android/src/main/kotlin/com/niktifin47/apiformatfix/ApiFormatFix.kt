@@ -1,6 +1,8 @@
 package com.niktifin47.apiformatfix
 
 import android.content.Context
+import android.system.ErrnoException
+import android.system.Os
 import android.util.Xml
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -13,7 +15,9 @@ import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.io.Writer
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -32,6 +36,29 @@ private const val MAX_ZIP_COMPRESSION_RATIO = 900L
 private const val MAX_ZIP_ENTRIES = 10_000
 private const val MAX_ZIP_CENTRAL_DIRECTORY_BYTES = 16 * 1024 * 1024
 private const val MAX_XML_NESTING_DEPTH = 256
+
+internal fun writeFileAtomically(
+    destination: File,
+    data: ByteArray,
+    openOutput: (File) -> OutputStream = { it.outputStream() },
+) {
+    val target = destination.absoluteFile
+    val parent = target.parentFile ?: throw IOException("Output file must have a parent directory.")
+    val temporary = File.createTempFile(".api-format-fix-", ".tmp", parent)
+    try {
+        openOutput(temporary).use { it.write(data) }
+        try {
+            Os.rename(temporary.path, target.path)
+        } catch (error: ErrnoException) {
+            throw IOException("Could not replace the output file.", error)
+        }
+    } catch (error: Throwable) {
+        if (!temporary.delete() && temporary.exists()) {
+            error.addSuppressed(IOException("Could not remove the temporary output file."))
+        }
+        throw error
+    }
+}
 
 /**
  * Caller-supplied limits on input bytes, extracted text, PDF pages, and archive expansion.
@@ -332,6 +359,44 @@ object ApiFormatFix {
         resourceLimits,
         removeHiddenCharacters,
     )
+
+    /**
+     * Convert a file using its extension and atomically replace [outputFile] after
+     * conversion and writing succeed. Inputs and outputs are buffered in memory.
+     * Callers must constrain untrusted paths and handle I/O errors.
+     */
+    @JvmStatic
+    fun formatFile(
+        context: Context,
+        inputFile: File,
+        outputFile: File,
+        preset: String = "formal",
+        colorScheme: String? = null,
+        resourceLimits: ResourceLimits? = null,
+        removeHiddenCharacters: Boolean = false,
+    ) {
+        val inputFormat = inputFile.extension
+        val outputFormat = outputFile.extension
+        val suffix = normalizeSuffix(inputFormat)
+        val inputData = inputFile.inputStream().use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var total = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                checkInputSize(total, suffix, resourceLimits)
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
+        val result = formatContent(
+            context, inputData, inputFormat, outputFormat, preset, colorScheme,
+            resourceLimits, removeHiddenCharacters,
+        )
+        writeFileAtomically(outputFile, result)
+    }
 
     /** Convert bytes with a custom template and optional custom colors. */
     @JvmStatic
@@ -836,7 +901,7 @@ ${output.joinToString("\n")}
                 }
             }
         } catch (error: IOException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: invalid ZIP archive.", error)
         }
         val xml = documentXml
             ?: throw DocumentParseException("Could not read DOCX document: missing word/document.xml.")
@@ -967,9 +1032,9 @@ ${output.joinToString("\n")}
             }
             return blocks
         } catch (error: XmlPullParserException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: invalid XML.", error)
         } catch (error: IOException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: error reading XML.", error)
         }
     }
 
@@ -1095,9 +1160,9 @@ ${output.joinToString("\n")}
                 event = parser.next()
             }
         } catch (error: XmlPullParserException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: invalid XML.", error)
         } catch (error: IOException) {
-            throw DocumentParseException("Could not read DOCX document: ${error.message}", error)
+            throw DocumentParseException("Could not read DOCX document: error reading XML.", error)
         }
         return resolved
     }

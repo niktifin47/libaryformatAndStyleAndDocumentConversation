@@ -778,6 +778,26 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun malformedDocxDiagnosticsDoNotEchoXmlContent() {
+        val context = RuntimeEnvironment.getApplication()
+        val sentinel = "PRIVATE_DOCUMENT_SENTINEL"
+        val malformed = "<$sentinel></different>"
+        val validDocument = """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>"""
+
+        for (part in listOf("word/document.xml", "word/numbering.xml")) {
+            val input = docxWithEntries(
+                mapOf("word/document.xml" to validDocument, part to malformed),
+            )
+            val error = assertThrows(DocumentParseException::class.java) {
+                ApiFormatFix.formatContent(context, input, "docx", "md")
+            }
+            assertTrue(error.message!!.contains("DOCX"))
+            assertTrue(sentinel !in error.message.orEmpty())
+            assertTrue(error.cause is org.xmlpull.v1.XmlPullParserException)
+        }
+    }
+
+    @Test
     fun totalDecompressedDocxLimitCountsEveryZipEntry() {
         val context = RuntimeEnvironment.getApplication()
         val documentXml =

@@ -5,7 +5,7 @@
 - **ZIP limits are partial guardrails.** ZIP archives are limited to 10,000 entries and a 16 MiB central directory; any entry with a compression ratio above 900:1 is rejected. XML nesting is limited to 256 levels in DOCX/ODT, HTML nesting to 512 elements, and Python/npm RTF group nesting to 256 with control words no longer than 32 characters. Android does not read ODT, HTML, or RTF input.
 - **ResourceLimits are guardrails, not a sandbox.** They can reject oversized inputs/pages/text, but they do not guarantee bounded intermediate allocations for every parser or format. In particular, PDF page and text limits are checked after the PDF library has opened the file; they do not bound initial parser memory or CPU.
 - **Hidden-character scanning is not malware detection.** Findings highlight suspicious invisible/control characters for review; cleanup is opt-in. The library does not verify authenticity, detect exploits, or inspect images/signatures/embedded objects.
-- **Path safety is the caller's responsibility.** `format_file` uses supplied paths; applications exposed to untrusted path input must constrain paths to allowed directories.
+- **Path safety is the caller's responsibility.** File conversion uses supplied paths; applications exposed to untrusted path input must constrain paths to allowed directories and protect temporary files.
 
 ## Safe usage recommendations
 - Set max_input_bytes, max_pdf_pages, max_text_chars, max_decompressed_bytes, and max_total_decompressed_bytes when appropriate for untrusted inputs.
@@ -29,6 +29,12 @@ The V08 HTML regression checks exact heading, paragraph, unordered-list and
 ordered-list output for tags, quotes, ampersands and entity-looking text.
 Input stays escaped text through both text and context-taking entry points.
 Android HTML input remains unsupported.
+
+Malformed DOCX XML and ZIP error summaries do not include parser messages.
+Underlying causes may still contain input data and must not be exposed in logs
+or user-facing diagnostics without appropriate protection. Android file
+conversion and its destination-replacement limitations are described in the
+[integration guide](ANDROID_INTEGRATION.md#file-conversion).
 
 ## PDF isolation example
 

@@ -118,6 +118,24 @@ To verify dependency wiring, run
 `./gradlew :app:dependencyInsight --dependency pdfbox-android --configuration debugRuntimeClasspath`.
 The report should show `pdfbox-android` arriving through `project ':api-format-fix'`.
 
+## File conversion
+
+`ApiFormatFix.formatFile(context, inputFile, outputFile)` infers input and
+output formats from the filenames. It converts in memory, writes a temporary
+sibling file, closes it, then renames it over the destination. A read,
+conversion, write, close, or rename failure leaves an existing destination
+unchanged; temporary-file cleanup failures are attached to the original error.
+Input and output may name the same file.
+
+The rename is atomic on filesystems that provide Android's same-directory
+`rename` semantics. This is not a crash-durability guarantee: data and directory
+entries are not explicitly synced. Replacing a file does not preserve its
+permissions or other metadata, and replaces a destination symlink itself.
+Callers must choose trusted paths and writable directories, protect temporary
+files and handle `IOException`. Files are buffered in memory; set
+`ResourceLimits.maxInputBytes` to limit bytes read, but do not treat it as a
+CPU or memory sandbox.
+
 ## Local module considerations
 
 - The [Android module](../mobile%20development%20support/android/build.gradle.kts)
