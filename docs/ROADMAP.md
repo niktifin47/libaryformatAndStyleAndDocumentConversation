@@ -3,6 +3,17 @@
 For the approved follow-up planning objectives and milestones, see
 [Objectives I-T](OBJECTIVES_I_T.md).
 
+This roadmap describes the current checkout, not necessarily a published
+package. The latest GitHub release at the 2026-12-23 review was
+[v0.3.0](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/tag/v0.3.0);
+later Android and npm PDF changes are described in the
+[governance review](OBJECTIVES_I_T.md#governance-review-2026-12-23).
+
+Objectives E-H cover typed errors, output fidelity, CLI improvements, and
+release automation. Their closed trackers and representative merged-code
+evidence are recorded in that review; remaining format and parser limitations
+below still apply.
+
 ## Stage 1 - Stabilize and release current fixes
 - [x] Shipped [v0.2.0](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/tag/v0.2.0) with a Python wheel, source archive, Windows CLI ZIP, and checksums.
 - [x] Added CLI version and diagnostics commands, Android capability discovery, RTF regression coverage, and [release guidance](../CONTRIBUTING.md).
@@ -22,7 +33,8 @@ For the approved follow-up planning objectives and milestones, see
 
 ## Stage 5 - Android/Python parity
 - [x] Android exposes capability discovery API; format gaps documented.
-- [ ] Align diagnostics/errors and prioritize missing Android input formats or explicit gating.
+- [x] Document cross-platform error categories and explicitly gate unsupported Android inputs.
+- [ ] Revisit missing Android inputs when consumer evidence warrants it.
 
 ## Stage 6 - CLI UX
 - [x] `--version`, `--diagnostics`, `--list-presets`, `--debug`, hidden-char prompt/flag.
