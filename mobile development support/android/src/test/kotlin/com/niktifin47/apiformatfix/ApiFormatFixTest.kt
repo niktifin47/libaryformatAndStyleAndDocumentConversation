@@ -680,6 +680,40 @@ class ApiFormatFixTest {
         }
     }
 
+    @Test
+    fun docxStylesAndNumberingIndependentlyHonorPerPartByteBoundary() {
+        val context = RuntimeEnvironment.getApplication()
+        val documentXml =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"""
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val parts = mapOf(
+            "word/styles.xml" to
+                """<w:styles xmlns:w="$namespace"><!--${"s".repeat(300)}--></w:styles>""",
+            "word/numbering.xml" to
+                """<w:numbering xmlns:w="$namespace"><!--${"n".repeat(300)}--></w:numbering>""",
+        )
+        for ((name, xml) in parts) {
+            val size = xml.toByteArray(Charsets.UTF_8).size
+            assertTrue(documentXml.toByteArray(Charsets.UTF_8).size < size)
+            val docx = docxWithEntries(mapOf("word/document.xml" to documentXml, name to xml))
+            for (limit in listOf(size + 1, size)) {
+                assertTrue(
+                    "text" in ApiFormatFix.formatContent(
+                        context, docx, "docx", "md",
+                        resourceLimits = ResourceLimits(maxDecompressedBytes = limit.toLong()),
+                    ).toString(Charsets.UTF_8),
+                )
+            }
+            val error = assertThrows(ResourceLimitException::class.java) {
+                ApiFormatFix.formatContent(
+                    context, docx, "docx", "md",
+                    resourceLimits = ResourceLimits(maxDecompressedBytes = (size - 1).toLong()),
+                )
+            }
+            assertTrue(error.message!!.contains("maxDecompressedBytes"))
+        }
+    }
+
         @Test
         fun zipCompressionRatioAndXmlDepthUseTheSharedHostileFixture() {
             val context = RuntimeEnvironment.getApplication()
@@ -723,6 +757,77 @@ class ApiFormatFixTest {
             assertTrue(depthError.message!!.contains("nesting is deeper than 256 levels"))
             assertTrue("deep XML check took $elapsedMillis ms", elapsedMillis < 1000)
         }
+
+    @Test
+    fun docxParsedXmlPartsHonorNestingBoundaries() {
+        val context = RuntimeEnvironment.getApplication()
+        val limit = hostileInputs().getInt("maxXmlNestingDepth")
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        fun packageWithDepth(part: String, depth: Int): ByteArray {
+            val text = "<w:p><w:r><w:t>text</w:t></w:r></w:p>"
+            val plain = """<w:document xmlns:w="$namespace"><w:body>$text</w:body></w:document>"""
+            val nested = "<w:x>".repeat(depth - if (part == "word/document.xml") 5 else 1)
+            val closing = "</w:x>".repeat(depth - if (part == "word/document.xml") 5 else 1)
+            return if (part == "word/document.xml") {
+                docxWithDocumentXml(
+                    """<w:document xmlns:w="$namespace"><w:body>$nested$text$closing</w:body></w:document>""",
+                )
+            } else {
+                docxWithDocumentXml(
+                    plain,
+                    """<w:numbering xmlns:w="$namespace">$nested$closing</w:numbering>""",
+                )
+            }
+        }
+
+        for (part in listOf("word/document.xml", "word/numbering.xml")) {
+            for (depth in listOf(limit - 1, limit)) {
+                val output = ApiFormatFix.formatContent(
+                    context, packageWithDepth(part, depth), "docx", "md",
+                ).toString(Charsets.UTF_8)
+                assertEquals("text\n", output)
+            }
+            val error = assertThrows(DocumentParseException::class.java) {
+                ApiFormatFix.formatContent(context, packageWithDepth(part, limit + 1), "docx", "md")
+            }
+            assertTrue(error.message!!.contains("deeper than $limit levels"))
+        }
+    }
+
+    @Test
+    fun zipCompressionRatioHonorsExactBoundary() {
+        val context = RuntimeEnvironment.getApplication()
+        val corpus = hostileInputs()
+        val size = corpus.getInt("zipRatioBoundaryPayloadSize")
+        val compressedSize = corpus.getInt("zipRatioBoundaryCompressedBytes")
+        assertEquals(corpus.getInt("maxZipCompressionRatio") * compressedSize, size)
+        val document =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"""
+        for (payloadSize in listOf(size - 1, size, size + 1)) {
+            val archive = docxWithEntries(
+                mapOf("word/document.xml" to document, "custom/payload.bin" to "A".repeat(payloadSize)),
+            )
+            ZipInputStream(ByteArrayInputStream(archive)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    zip.readBytes()
+                    if (entry.name == "custom/payload.bin") {
+                        assertEquals(compressedSize.toLong(), entry.compressedSize)
+                    }
+                }
+            }
+            if (payloadSize <= size) {
+                assertEquals(
+                    "text\n",
+                    ApiFormatFix.formatContent(context, archive, "docx", "md").toString(Charsets.UTF_8),
+                )
+            } else {
+                assertThrows(ResourceLimitException::class.java) {
+                    ApiFormatFix.formatContent(context, archive, "docx", "md")
+                }
+            }
+        }
+    }
 
         @Test
         fun decompressedStylesXmlHonorsMaxDecompressedBytes() {
@@ -798,6 +903,116 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun malformedAndTruncatedDocxXmlDocumentsCurrentBehavior() {
+        val context = RuntimeEnvironment.getApplication()
+        val document =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"""
+        for (part in listOf("word/document.xml", "word/numbering.xml")) {
+            val entries = mutableMapOf("word/document.xml" to document)
+            entries[part] = "<broken"
+            val error = assertThrows(DocumentParseException::class.java) {
+                ApiFormatFix.formatContent(context, docxWithEntries(entries), "docx", "md")
+            }
+            assertTrue(error.message!!.contains("Could not read DOCX document"))
+
+            entries[part] = "<root><child>"
+            val expected = if (part == "word/document.xml") "" else "text\n"
+            assertEquals(
+                expected,
+                ApiFormatFix.formatContent(context, docxWithEntries(entries), "docx", "md")
+                    .toString(Charsets.UTF_8),
+            )
+        }
+        for (broken in listOf("<broken", "<root><child>")) {
+            val ignoredStyles = docxWithEntries(
+                mapOf("word/document.xml" to document, "word/styles.xml" to broken),
+            )
+            assertEquals(
+                "text\n",
+                ApiFormatFix.formatContent(context, ignoredStyles, "docx", "md").toString(Charsets.UTF_8),
+            )
+        }
+    }
+
+    @Test
+    fun duplicateDocxDocumentEntriesCurrentlyUseLastEntry() {
+        fun document(text: String): String =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>$text</w:t></w:r></w:p></w:body></w:document>"""
+
+        val archive = docxWithEntries(
+            linkedMapOf(
+                "word/document.xm2" to document("first"),
+                "word/document.xml" to document("second"),
+            ),
+        )
+        val alias = "word/document.xm2".toByteArray(Charsets.UTF_8)
+        val name = "word/document.xml".toByteArray(Charsets.UTF_8)
+        var replacements = 0
+        for (offset in 0..archive.size - alias.size) {
+            if (alias.indices.all { archive[offset + it] == alias[it] }) {
+                name.copyInto(archive, offset)
+                replacements++
+            }
+        }
+        assertEquals(2, replacements)
+        val output = ApiFormatFix.formatContent(
+            RuntimeEnvironment.getApplication(), archive, "docx", "md",
+        ).toString(Charsets.UTF_8)
+        assertEquals("second\n", output)
+    }
+
+    @Test
+    fun malformedZipDirectoryMetadataDocumentsCurrentBehavior() {
+        val context = RuntimeEnvironment.getApplication()
+        val document =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>text</w:t></w:r></w:p></w:body></w:document>"""
+        val source = docxWithDocumentXml(document)
+        val end = source.size - 22
+        fun uint32(bytes: ByteArray, offset: Int): Int =
+            (0..3).fold(0) { value, index ->
+                value or ((bytes[offset + index].toInt() and 0xff) shl (8 * index))
+            }
+        val directory = end - uint32(source, end + 12)
+
+        val count = source.copyOf()
+        count[end + 8] = 0
+        count[end + 9] = 0
+        assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, count, "docx", "md")
+        }
+
+        val signature = source.copyOf()
+        repeat(4) { signature[directory + it] = 0 }
+        assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, signature, "docx", "md")
+        }
+
+        val offset = source.copyOf()
+        repeat(4) { index -> offset[end + 16 + index] = ((directory + 1) ushr (8 * index)).toByte() }
+        assertEquals(
+            "text\n",
+            ApiFormatFix.formatContent(context, offset, "docx", "md").toString(Charsets.UTF_8),
+        )
+        assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, source.copyOf(end), "docx", "md")
+        }
+
+        fun uint16(bytes: ByteArray, offset: Int): Int =
+            (bytes[offset].toInt() and 0xff) or ((bytes[offset + 1].toInt() and 0xff) shl 8)
+        val dataStart = 30 + uint16(source, 26) + uint16(source, 28)
+        val removed = dataStart + uint32(source, directory + 20) - 1
+        val truncated = ByteArray(source.size - 1)
+        source.copyInto(truncated, endIndex = removed)
+        source.copyInto(truncated, destinationOffset = removed, startIndex = removed + 1)
+        repeat(4) { index ->
+            truncated[end - 1 + 16 + index] = ((directory - 1) ushr (8 * index)).toByte()
+        }
+        assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, truncated, "docx", "md")
+        }
+    }
+
+    @Test
     fun totalDecompressedDocxLimitCountsEveryZipEntry() {
         val context = RuntimeEnvironment.getApplication()
         val documentXml =
@@ -812,15 +1027,17 @@ class ApiFormatFixTest {
             ),
         )
 
-        assertTrue(
-            "Document text" in ApiFormatFix.formatContent(
-                context,
-                docx,
-                "docx",
-                "md",
-                resourceLimits = ResourceLimits(maxTotalDecompressedBytes = totalBytes.toLong()),
-            ).toString(Charsets.UTF_8),
-        )
+        for (limit in listOf(totalBytes + 1, totalBytes)) {
+            assertTrue(
+                "Document text" in ApiFormatFix.formatContent(
+                    context,
+                    docx,
+                    "docx",
+                    "md",
+                    resourceLimits = ResourceLimits(maxTotalDecompressedBytes = limit.toLong()),
+                ).toString(Charsets.UTF_8),
+            )
+        }
         assertThrows(ResourceLimitException::class.java) {
             ApiFormatFix.formatContent(
                 context,
@@ -845,14 +1062,16 @@ class ApiFormatFixTest {
                 repeat(count - 1) { index -> put("custom/$index.bin", "") }
             }
 
-        assertTrue(
-            "bounded" in ApiFormatFix.formatContent(
-                context,
-                docxWithEntries(entriesWithCount(10_000)),
-                "docx",
-                "md",
-            ).toString(Charsets.UTF_8),
-        )
+        for (count in listOf(9_999, 10_000)) {
+            assertTrue(
+                "bounded" in ApiFormatFix.formatContent(
+                    context,
+                    docxWithEntries(entriesWithCount(count)),
+                    "docx",
+                    "md",
+                ).toString(Charsets.UTF_8),
+            )
+        }
         assertThrows(ResourceLimitException::class.java) {
             ApiFormatFix.formatContent(
                 context,
@@ -876,6 +1095,52 @@ class ApiFormatFixTest {
         }
         assertThrows(ResourceLimitException::class.java) {
             ApiFormatFix.formatContent(context, oversizedDirectory, "docx", "md")
+        }
+    }
+
+    @Test
+    fun docxCentralDirectorySizeHonorsExactBoundary() {
+        val context = RuntimeEnvironment.getApplication()
+        val limit = 16 * 1024 * 1024
+        val document =
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>bounded</w:t></w:r></w:p></w:body></w:document>"""
+        for (size in listOf(limit - 1, limit, limit + 1)) {
+            val output = ByteArrayOutputStream()
+            ZipOutputStream(output).use { zip ->
+                val documentName = "word/document.xml"
+                zip.putNextEntry(ZipEntry(documentName))
+                zip.write(document.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+                var remaining = size - 46 - documentName.length
+                var index = 0
+                while (remaining > 0) {
+                    val name = "custom/${index.toString().padStart(4, '0')}.bin"
+                    val recordSize = minOf(65_536, remaining)
+                    assertTrue(recordSize >= 46 + name.length)
+                    val entry = ZipEntry(name)
+                    entry.comment = "x".repeat(recordSize - 46 - name.length)
+                    zip.putNextEntry(entry)
+                    zip.closeEntry()
+                    remaining -= recordSize
+                    index++
+                }
+            }
+            val bytes = output.toByteArray()
+            val offset = bytes.size - 10
+            val directorySize = (0..3).fold(0) { value, index ->
+                value or ((bytes[offset + index].toInt() and 0xff) shl (8 * index))
+            }
+            assertEquals(size, directorySize)
+            if (size <= limit) {
+                assertEquals(
+                    "bounded\n",
+                    ApiFormatFix.formatContent(context, bytes, "docx", "md").toString(Charsets.UTF_8),
+                )
+            } else {
+                assertThrows(ResourceLimitException::class.java) {
+                    ApiFormatFix.formatContent(context, bytes, "docx", "md")
+                }
+            }
         }
     }
 
