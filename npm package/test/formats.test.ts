@@ -180,7 +180,7 @@ test("shared extraction fidelity fixtures", async (t) => {
     assert.equal(await formatContent(source, ".docx", ".md"), fixture.docxMarkdown.npmAndAndroid);
     const html = await formatContent(source, ".docx", ".html");
     assert.match(html, /<p>Visible link label<\/p>/);
-    assert.ok(!html.includes("https://example.invalid/destination"));
+    assert.doesNotMatch(html, /\bhref\s*=/i);
   });
   await t.test("ODT whitespace and paragraph order", async () => {
     assert.equal(await formatContent(zip(fixture.odtEntries), ".odt", ".md"), fixture.odtMarkdown);
