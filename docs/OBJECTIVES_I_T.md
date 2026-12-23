@@ -120,6 +120,74 @@ documented built-in-font limitations; do not duplicate closed #115 or #118.
 11. Document font licensing, shaping, and substitution limits.
 12. Propose compatible font changes only after the evaluations.
 
+### Objective M evidence and decisions
+
+- **M01-M04, M06:** The [fidelity matrix](../README.md#international-text-and-pdf-fonts)
+  separates logical text from what a viewer displays. The
+  [shared Unicode fixture](../test-fixtures/unicode-sequences.json) exercises
+  UTF-8 input to Markdown and HTML and extraction from generated DOCX in all
+  three platform suites. It distinguishes precomposed from decomposed marks,
+  includes a ZWJ emoji and both text and emoji variation selectors, and checks
+  logical order across mixed Hebrew, Arabic, digits, and Latin. The Arabic and
+  Devanagari sample checks code-point retention, not PDF shaping.
+- **M05, M08:** The same fixture covers Han, kana, and Hangul outside PDF.
+  An npm PDF using Noto Sans CJK SC Regular returned the full CJK sample from
+  both npm and Python PDF extraction. The npm regression test with Liberation
+  Sans shows that embedding alone does not preserve unsupported ideographs:
+  the two characters are lost, while surrounding Latin text remains extractable.
+  Python's existing built-in font regression covers CJK replacement.
+- **M07, M11:** npm tests assert `ENOENT` and the path for nonexistent
+  regular and explicitly selected bold fonts. The
+  [npm font documentation](../npm%20package/README.md#presets-and-colors)
+  distinguishes this error from missing glyphs and explains licensing,
+  shaping, and substitution limits.
+- **M09 (Python):** A direct ReportLab `TTFont` probe using Liberation Sans
+  preserved supported Cyrillic on extraction. The application still selects
+  built-in faces. An opt-in API would need explicit regular/bold handling and
+  safe management of ReportLab's process-wide font registration; a font family
+  name should not start loading files or change the default output.
+- **M10 (Android):** The PDFBox backend currently measures, wraps, and
+  substitutes glyphs using built-in `PDType1Font` faces. A possible opt-in
+  implementation would load `PDType0Font` from a caller-owned source for the
+  active document and use that face consistently for measurement and output.
+  Glyph coverage, subset size, resource cleanup, and behavior on supported API
+  levels would need representative Android tests before shipping. This is a
+  feasibility assessment, not an implemented or validated embedding API.
+- **M12:** Defer both new APIs. The earlier completed font tickets
+  [#115](https://github.com/niktifin47/document-format-toolkit/issues/115)
+  and [#118](https://github.com/niktifin47/document-format-toolkit/issues/118)
+  establish prior npm work, not Python or Android demand. A review of public
+  repository font issue titles and the M09/M10 discussions found no separate
+  consumer reports or reactions for those two platforms at evaluation time.
+  This does not rule out demand outside the repository. Revisit when a consumer
+  can provide a reproducible script/font use case; start with an opt-in
+  regular/bold API on the requested platform, preserve defaults, and test
+  missing files, missing glyphs, extraction, and layout separately. Do not
+  bundle fonts or promise shaping as part of embedding.
+
+To reproduce the positive CJK case, use
+[Noto Sans CJK SC Regular from the Sans 2.004 release](https://github.com/notofonts/noto-cjk/blob/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf)
+(SIL Open Font License; SHA-256
+`2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b`).
+The font is not downloaded by CI or added to the toolkit. From the npm package
+directory after `npm ci`, run this as an ES module with `NOTO_CJK_FONT` set to
+the local font path:
+
+```js
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { formatContent } from "./src/index.ts";
+
+const regular = process.env.NOTO_CJK_FONT;
+assert.ok(regular, "Set NOTO_CJK_FONT to the downloaded OTF file");
+const { CJK } = JSON.parse(await readFile("../test-fixtures/unicode-sequences.json", "utf8"));
+const pdf = await formatContent(CJK, ".txt", ".pdf", { pdfFonts: { regular } });
+assert.equal(await formatContent(pdf, ".pdf", ".md"), `${CJK}\n`);
+```
+
+This checks text extraction, not the glyph appearance or locale-specific CJK
+forms in a viewer.
+
 ## Objective N: Accessible output and presentation (P2)
 
 HTML, DOCX, and PDF use styles, and custom color contrast is not
