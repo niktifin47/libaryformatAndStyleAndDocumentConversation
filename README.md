@@ -308,12 +308,22 @@ Built-in presets:
 
 Built-in color schemes include `navy`, `teal`, and 100 distinct generated palettes, `spectrum-001` through `spectrum-100`. In Python, `format_file` also accepts custom `Template` and `ColorScheme` objects. Use `font_family` in Python or `--font-family` in the CLI to choose among the supported font-family names. Twenty-one additional freely licensed font family names are provided: Alegreya, Atkinson Hyperlegible, Carlito, DejaVu Sans, Fira Sans, IBM Plex Sans, Inter, Lato, Liberation Sans, Merriweather, Montserrat, Noto Sans, Noto Serif, Nunito, Open Sans, PT Sans, Poppins, Roboto, Source Sans 3, Source Serif 4, and Ubuntu. Arial and Times New Roman remain available for compatibility. The library does not bundle font files; font availability depends on the target system. PDF output uses ReportLab's built-in Helvetica or Times family, so other selected font names do not embed or provide fonts for PDF output.
 
-PDF output uses built-in fonts with limited Unicode coverage. Python's built-in ReportLab fonts replace missing CJK, Cyrillic, and emoji glyphs with black-square placeholders; these characters are not preserved. The npm package replaces characters outside Windows-1252 with `?` by default; its `pdfFonts` option can embed caller-provided TTF/OTF fonts and preserve supported Unicode characters. Android replaces characters its built-in PDF fonts cannot encode with `?` instead of failing conversion. RTL code points remain in logical order in text, HTML, and DOCX output; PDF output is limited by the selected font and does not apply complex-script shaping. See the [npm package documentation](npm%20package/README.md#presets-and-colors) for the npm option's details and limitations.
+#### International text and PDF fonts
 
-Combining marks and zero-width joiners are preserved by text, HTML, and DOCX
-conversions. PDF output remains subject to font glyph coverage and does not
-perform complex-script shaping; use a font with the needed glyphs where the
-platform supports custom PDF fonts.
+| Output | Text fidelity | Visual fidelity |
+| --- | --- | --- |
+| Markdown (text) | Preserves Unicode code points in logical order in retained text, including combining marks, emoji joiners and variation selectors, mixed-direction text, and CJK. Markdown escaping and whitespace rules still apply. | Presentation depends on the viewer. |
+| HTML | Preserves the same logical text in escaped markup. | Browser fonts, fallback, bidirectional layout, and shaping determine the visual result. |
+| DOCX | Preserves the same logical text in supported document structures. | The word processor chooses available fonts and substitutions and controls layout and shaping. |
+| PDF | Extractable text depends on the font's glyph coverage and PDF text mapping. Visual order and extraction order may differ. | No guaranteed complex-script shaping, bidirectional layout, emoji presentation, or automatic fallback with embedded fonts. |
+
+With built-in PDF fonts, Python can emit black-square placeholders for CJK,
+Cyrillic, and emoji. Android emits `?` for unsupported glyphs, and npm normally
+replaces characters outside Windows-1252 with `?`. Only npm exposes caller-
+provided PDF font embedding. Use a font that covers your text and permits PDF
+embedding and distribution; font coverage alone does not ensure correct
+Arabic or Indic shaping. See the [npm font options](npm%20package/README.md#presets-and-colors)
+and the [international text validation notes](docs/OBJECTIVES_I_T.md#objective-m-international-text-and-pdf-fonts-p2).
 
 ### Errors
 
