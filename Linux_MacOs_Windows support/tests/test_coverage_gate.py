@@ -1035,7 +1035,7 @@ def test_ci_limits_hosted_runner_and_registry_flakes():
     )
     jobs = workflow["jobs"]
 
-    assert jobs["test-macos"]["runs-on"] == "macos-15"
+    assert jobs["test-macos"]["runs-on"] == "macos-15-intel"
     assert jobs["linux-distros"]["strategy"]["max-parallel"] == "2"
     container_step = next(
         step

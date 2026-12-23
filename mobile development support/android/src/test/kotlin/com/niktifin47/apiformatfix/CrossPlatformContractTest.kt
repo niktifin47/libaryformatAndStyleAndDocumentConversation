@@ -66,6 +66,13 @@ class CrossPlatformContractTest {
             ).toString(Charsets.UTF_8)
 
             assertEquals(fixture.getString("name"), fixture.getString("expected"), actual)
+            val decoded = ApiFormatFix.formatContent(
+                context,
+                fixture.getString("input").toByteArray(Charsets.UTF_8),
+                fixture.getString("inputFormat"),
+                fixture.getString("outputFormat"),
+            ).toString(Charsets.UTF_8)
+            assertEquals(fixture.getString("name"), fixture.getString("expected"), decoded)
         }
     }
 
@@ -104,6 +111,60 @@ class CrossPlatformContractTest {
     }
 
     @Test
+    fun sharedDocxPreservesTextTabsAndBreaksOnly() {
+        val fixture = contract().getJSONObject("docxWhitespace")
+        val xml = readResource(fixture.getString("xml"))
+        val archive = ByteArrayOutputStream()
+        ZipOutputStream(archive).use { zip ->
+            zip.putNextEntry(ZipEntry("word/document.xml"))
+            zip.write(xml.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        val context = RuntimeEnvironment.getApplication()
+        val actual = ApiFormatFix.formatContent(context, archive.toByteArray(), ".docx", ".md").toString(Charsets.UTF_8)
+        assertEquals(fixture.getString("expected"), actual)
+    }
+
+    @Test
+    fun sharedMalformedInputsReportParseErrors() {
+        val context = RuntimeEnvironment.getApplication()
+        val fixtures = contract().getJSONArray("malformedInputs")
+        for (index in 0 until fixtures.length()) {
+            val fixture = fixtures.getJSONObject(index)
+            val bytes = fixture.getJSONArray("bytes")
+            val error = assertThrows(fixture.getString("name"), DocumentParseException::class.java) {
+                ApiFormatFix.formatContent(
+                    context,
+                    ByteArray(bytes.length()) { bytes.getInt(it).toByte() },
+                    fixture.getString("inputFormat"),
+                    ".md",
+                )
+            }
+            assertTrue(error.message, error.message.orEmpty().startsWith(fixture.getString("diagnosticPrefix")))
+        }
+    }
+
+    @Test
+    fun sharedHiddenCharactersAreReportedAndOnlyRemovedOnRequest() {
+        val context = RuntimeEnvironment.getApplication()
+        val fixture = contract().getJSONObject("hiddenCharacters")
+        val expected = fixture.getJSONArray("findings")
+        val input = fixture.getString("input")
+        val findings = ApiFormatFix.inspectText(input, ".md")
+        assertEquals(expected.length(), findings.size)
+        for ((index, finding) in findings.withIndex()) {
+            val item = expected.getJSONObject(index)
+            assertEquals(item.getInt("blockIndex"), finding.blockIndex)
+            assertEquals(item.getInt("offset"), finding.offset)
+            assertEquals(item.getString("codepoint"), finding.codepoint)
+        }
+        val preserved = ApiFormatFix.formatContent(context, input, ".md", ".md")
+        assertEquals(input + "\n", preserved.toString(Charsets.UTF_8))
+        val cleaned = ApiFormatFix.formatContent(context, input, ".md", ".md", removeHiddenCharacters = true)
+        assertEquals(fixture.getString("cleaned"), cleaned.toString(Charsets.UTF_8))
+    }
+
+    @Test
     fun resourceLimitFieldsRejectInvalidValuesWithAlignedMessages() {
         val limits = contract().getJSONArray("resourceLimits")
 
@@ -128,8 +189,10 @@ class CrossPlatformContractTest {
 
     private fun contract(): JSONObject = readFixture("cross-platform-contract.json")
 
-    private fun readFixture(name: String): JSONObject {
+    private fun readFixture(name: String): JSONObject = JSONObject(readResource(name))
+
+    private fun readResource(name: String): String {
         val stream = requireNotNull(javaClass.getResourceAsStream("/$name"))
-        return JSONObject(stream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 }

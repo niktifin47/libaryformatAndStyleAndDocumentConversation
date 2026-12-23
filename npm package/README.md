@@ -104,7 +104,20 @@ const pdf = await formatContent(text, ".md", ".pdf", {
 });
 ```
 
-`pdfFonts.regular` is required when the option is used; `bold` is optional and defaults to the regular file. The font files are embedded in the PDF, so recipients do not need them installed. Choose fonts that contain every glyph used in the document. Font files are not included with this package, and PDF output does not perform complex-script shaping. RTL text remains in logical Unicode order in text, HTML, and DOCX output.
+`pdfFonts.regular` is required when the option is used; `bold` is optional and
+defaults to the regular file. Conversion rejects a nonexistent font path when
+that face is used (`ENOENT`). Embedding does not provide fallback for missing
+glyphs: for example, text with CJK characters does not round-trip when embedded
+with Liberation Sans. Check coverage in each face and verify the resulting PDF
+in your target viewer if visual fidelity matters. Neither embedding nor glyph
+coverage guarantees Arabic or Indic shaping, bidirectional layout, or emoji
+presentation. RTL text remains in logical Unicode order in Markdown, HTML, and
+DOCX output.
+
+Font files are not included with this package. The recipient does not need an
+installed copy of the embedded font, but you must have permission to embed it
+and distribute the resulting PDF. Check the font license and any embedding
+restrictions, including requirements for subsetting or notices.
 
 ### OKLCH palettes
 

@@ -17,6 +17,8 @@ import {
   getFormatCapabilities,
   formatContent,
   formatFile,
+  inspectDocument,
+  parseMarkdown,
 } from "../src/index.ts";
 import { normalizePdfDataUrl } from "../src/readers/pdf.ts";
 import {
@@ -59,6 +61,22 @@ interface CrossPlatformContract {
     readonly input: string;
     readonly expected: string;
   }[];
+  readonly malformedInputs: readonly {
+    readonly name: string;
+    readonly inputFormat: string;
+    readonly bytes: readonly number[];
+    readonly diagnosticPrefix: string;
+  }[];
+  readonly docxWhitespace: { readonly xml: string; readonly expected: string };
+  readonly hiddenCharacters: {
+    readonly input: string;
+    readonly findings: readonly {
+      readonly blockIndex: number;
+      readonly offset: number;
+      readonly codepoint: string;
+    }[];
+    readonly cleaned: string;
+  };
   readonly sharedCapabilities: readonly {
     readonly extension: string;
     readonly canRead: boolean;
@@ -108,12 +126,40 @@ test("shared conversion fixtures match expected Markdown", async () => {
   const contract = await crossPlatformContract();
 
   for (const fixture of contract.conversions) {
-    assert.equal(
-      await formatContent(fixture.input, fixture.inputFormat, fixture.outputFormat),
-      fixture.expected,
+    for (const input of [fixture.input, encode(fixture.input)]) {
+      assert.equal(
+        await formatContent(input, fixture.inputFormat, fixture.outputFormat),
+        fixture.expected,
+        fixture.name,
+      );
+    }
+  }
+});
+
+test("shared malformed inputs report parse errors", async () => {
+  const { malformedInputs } = await crossPlatformContract();
+  for (const fixture of malformedInputs) {
+    await assert.rejects(
+      formatContent(Uint8Array.from(fixture.bytes), fixture.inputFormat, ".md"),
+      (error) => error instanceof DocumentParseError && error.message.startsWith(fixture.diagnosticPrefix),
       fixture.name,
     );
   }
+});
+
+test("shared hidden characters are reported and only removed on request", async () => {
+  const { hiddenCharacters: fixture } = await crossPlatformContract();
+  assert.deepEqual(
+    inspectDocument(parseMarkdown(fixture.input)).map(({ blockIndex, offset, codepoint }) =>
+      ({ blockIndex, offset, codepoint }),
+    ),
+    fixture.findings,
+  );
+  assert.equal(await formatContent(fixture.input, ".md", ".md"), fixture.input + "\n");
+  assert.equal(
+    await formatContent(fixture.input, ".md", ".md", { removeHiddenCharacters: true }),
+    fixture.cleaned,
+  );
 });
 
 test("shared format capabilities match the cross-platform contract", async () => {
@@ -198,6 +244,12 @@ test("shared extraction fidelity fixtures", async (t) => {
 
 // --- DOCX ---
 
+test("shared DOCX fixture preserves text tabs and breaks only", async () => {
+  const { docxWhitespace: fixture } = await crossPlatformContract();
+  const xml = await readFile(new URL(`../../test-fixtures/${fixture.xml}`, import.meta.url), "utf8");
+  assert.equal(await formatContent(zip({ "word/document.xml": xml }), ".docx", ".md"), fixture.expected);
+});
+
 test("DOCX output round-trips headings, lists, and styles", async () => {
   const source = "# Summary\n\nBody text.\n\n- First item\n\n1. One\n2. Two";
 
@@ -277,17 +329,20 @@ test("Non-Markdown input escapes markup punctuation in Markdown output", async (
   });
 });
 
-test("combining marks and ZWJ sequences survive text, HTML, and DOCX conversions", async () => {
+test("international text survives text, HTML, and DOCX in logical order", async () => {
   const contents = await readFile(
     fileURLToPath(new URL("../../test-fixtures/unicode-sequences.json", import.meta.url)),
     "utf8",
   );
-  const text = (JSON.parse(contents) as { readonly text: string }).text;
+  const cases: Record<string, string> = JSON.parse(contents);
 
-  assert.ok((await formatContent(text, ".txt", ".md")).includes(text));
-  assert.ok((await formatContent(text, ".txt", ".html")).includes(text));
-  const docx = await formatContent(text, ".txt", ".docx");
-  assert.ok((await formatContent(docx, ".docx", ".md")).includes(text));
+  for (const [label, text] of Object.entries(cases)) {
+    const source = Buffer.from(text, "utf8");
+    assert.equal(await formatContent(source, ".txt", ".md"), `${text}\n`, label);
+    assert.ok((await formatContent(source, ".txt", ".html")).includes(`<p>${text}</p>`), label);
+    const docx = await formatContent(source, ".txt", ".docx");
+    assert.equal(await formatContent(docx, ".docx", ".md"), `${text}\n`, label);
+  }
 });
 
 test("DOCX output is well-formed, styled, and restarts each ordered list", async () => {
@@ -929,6 +984,19 @@ test("PDF output embeds provided fonts to preserve non-Windows-1252 text", async
   assert.equal(await formatContent(pdf, ".pdf", ".md"), "Unicode\\: Привет — café\n");
 });
 
+test("an embedded Latin font does not preserve CJK glyphs it lacks", async () => {
+  const regular = fileURLToPath(
+    new URL("../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf", import.meta.url),
+  );
+  const pdf = await formatContent("Before \u4e16\u754c After", ".txt", ".pdf", {
+    pdfFonts: { regular },
+  });
+
+  const extracted = await formatContent(pdf, ".pdf", ".md");
+  assert.match(extracted, /^Before .*After\n$/u);
+  assert.doesNotMatch(extracted, /[\u4e16\u754c]/u);
+});
+
 test("PDF Unicode output matches the shared text-extraction fixture", async () => {
   const source = (
     await readFile(
@@ -973,7 +1041,24 @@ test("PDF output reuses the regular embedded font when no bold face is provided"
   assert.equal(await formatContent(pdf, ".pdf", ".md"), "Привет\n");
 });
 
-test("PDF font options reject missing paths and non-PDF output", async () => {
+test("PDF output rejects nonexistent regular and bold font files", async () => {
+  const regular = fileURLToPath(
+    new URL("../node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf", import.meta.url),
+  );
+  await withTempDir(async (directory) => {
+    const missing = join(directory, "missing.ttf");
+    await assert.rejects(
+      formatContent("body", ".md", ".pdf", { pdfFonts: { regular: missing } }),
+      { code: "ENOENT", path: missing },
+    );
+    await assert.rejects(
+      formatContent("**bold**", ".md", ".pdf", { pdfFonts: { regular, bold: missing } }),
+      { code: "ENOENT", path: missing },
+    );
+  });
+});
+
+test("PDF font options reject blank paths and non-PDF output", async () => {
   await assert.rejects(
     formatContent("text", ".md", ".pdf", { pdfFonts: { regular: " " } }),
     (error) => error instanceof InvalidOptionError && /regular font file path/.test(error.message),

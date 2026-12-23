@@ -2,12 +2,13 @@
 
 This roadmap records twelve approved planning objectives, each with twelve
 milestones. The milestones are investigation or implementation candidates,
-not claims that every behavior is defective. Objectives E-H have already
-been completed. The PDF investigation in
+not claims that every behavior is defective. Objectives E-H have been
+reported complete; the evidence review below samples their merged code. The
+PDF investigation in
 [#92](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/92)
 and its parent [#82](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/82)
-remain open; objective I breaks that investigation into smaller tasks without
-replacing those issues.
+are closed. Objective I continues related work, including the open
+representative-device investigation in #191.
 
 Priorities indicate relative consumer impact: P1 is recommended before P2.
 Within each objective, establish evidence before proposing a behavior change.
@@ -30,9 +31,9 @@ Do not introduce a breaking change without separate approval.
 
 ## Objective I: PDF resource safety (P1)
 
-PDF page and text limits apply after parser startup. Existing synthetic
-measurements do not establish hostile-input bounds; use the existing #92
-investigation rather than treating these tasks as a replacement.
+PDF page and text limits apply after parser startup. Synthetic measurements
+do not establish hostile-input bounds; build on the closed #92 investigation
+without treating it as proof of physical-device behavior.
 
 1. Define safe, reproducible measurement scope for #92.
 2. Select legally shareable complex PDF samples.
@@ -120,10 +121,81 @@ documented built-in-font limitations; do not duplicate closed #115 or #118.
 11. Document font licensing, shaping, and substitution limits.
 12. Propose compatible font changes only after the evaluations.
 
+### Objective M evidence and decisions
+
+- **M01-M04, M06:** The [fidelity matrix](../README.md#international-text-and-pdf-fonts)
+  separates logical text from what a viewer displays. The
+  [shared Unicode fixture](../test-fixtures/unicode-sequences.json) exercises
+  UTF-8 input to Markdown and HTML and extraction from generated DOCX in all
+  three platform suites. It distinguishes precomposed from decomposed marks,
+  includes a ZWJ emoji and both text and emoji variation selectors, and checks
+  logical order across mixed Hebrew, Arabic, digits, and Latin. The Arabic and
+  Devanagari sample checks code-point retention, not PDF shaping.
+- **M05, M08:** The same fixture covers Han, kana, and Hangul outside PDF.
+  An npm PDF using Noto Sans CJK SC Regular returned the full CJK sample from
+  both npm and Python PDF extraction. The npm regression test with Liberation
+  Sans shows that embedding alone does not preserve unsupported ideographs:
+  the two characters are lost, while surrounding Latin text remains extractable.
+  Python's existing built-in font regression covers CJK replacement.
+- **M07, M11:** npm tests assert `ENOENT` and the path for nonexistent
+  regular and explicitly selected bold fonts. The
+  [npm font documentation](../npm%20package/README.md#presets-and-colors)
+  distinguishes this error from missing glyphs and explains licensing,
+  shaping, and substitution limits.
+- **M09 (Python):** A direct ReportLab `TTFont` probe using Liberation Sans
+  preserved supported Cyrillic on extraction. The application still selects
+  built-in faces. An opt-in API would need explicit regular/bold handling and
+  safe management of ReportLab's process-wide font registration; a font family
+  name should not start loading files or change the default output.
+- **M10 (Android):** The PDFBox backend currently measures, wraps, and
+  substitutes glyphs using built-in `PDType1Font` faces. A possible opt-in
+  implementation would load `PDType0Font` from a caller-owned source for the
+  active document and use that face consistently for measurement and output.
+  Glyph coverage, subset size, resource cleanup, and behavior on supported API
+  levels would need representative Android tests before shipping. This is a
+  feasibility assessment, not an implemented or validated embedding API.
+- **M12:** Defer both new APIs. The earlier completed font tickets
+  [#115](https://github.com/niktifin47/document-format-toolkit/issues/115)
+  and [#118](https://github.com/niktifin47/document-format-toolkit/issues/118)
+  establish prior npm work, not Python or Android demand. A review of public
+  repository font issue titles and the M09/M10 discussions found no separate
+  consumer reports or reactions for those two platforms at evaluation time.
+  This does not rule out demand outside the repository. Revisit when a consumer
+  can provide a reproducible script/font use case; start with an opt-in
+  regular/bold API on the requested platform, preserve defaults, and test
+  missing files, missing glyphs, extraction, and layout separately. Do not
+  bundle fonts or promise shaping as part of embedding.
+
+To reproduce the positive CJK case, use
+[Noto Sans CJK SC Regular from the Sans 2.004 release](https://github.com/notofonts/noto-cjk/blob/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf)
+(SIL Open Font License; SHA-256
+`2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b`).
+The font is not downloaded by CI or added to the toolkit. From the npm package
+directory after `npm ci`, run this as an ES module with `NOTO_CJK_FONT` set to
+the local font path:
+
+```js
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { formatContent } from "./src/index.ts";
+
+const regular = process.env.NOTO_CJK_FONT;
+assert.ok(regular, "Set NOTO_CJK_FONT to the downloaded OTF file");
+const { CJK } = JSON.parse(await readFile("../test-fixtures/unicode-sequences.json", "utf8"));
+const pdf = await formatContent(CJK, ".txt", ".pdf", { pdfFonts: { regular } });
+assert.equal(await formatContent(pdf, ".pdf", ".md"), `${CJK}\n`);
+```
+
+This checks text extraction, not the glyph appearance or locale-specific CJK
+forms in a viewer.
+
 ## Objective N: Accessible output and presentation (P2)
 
 HTML, DOCX, and PDF use styles, and custom color contrast is not
 automatically checked. Existing formatting remains the baseline.
+
+See the [accessibility evaluation](ACCESSIBILITY.md) for reproduction steps,
+measured findings, and follow-up priorities.
 
 1. Define an accessibility evaluation checklist for generated output.
 2. Check HTML heading order for representative input.
@@ -232,14 +304,14 @@ has not been established.
 
 ## Objective T: Project governance and documentation accuracy (P1)
 
-The project contains completed work, an open PDF investigation, and older
-milestones whose state may not reflect their issue status. Changes to existing
-GitHub resources require approval.
+The project contains completed work, an open representative-device PDF
+investigation, and older milestones whose state may not reflect their issue
+status. Changes to existing GitHub resources require approval.
 
 1. Inventory open objectives, issues, and repository milestones.
 2. Check closed issues against merged code, not PR descriptions alone.
 3. Identify milestones with no open issues for human review.
-4. Verify #92 remains the sole open D milestone issue.
+4. Verify the current states of #92 and the D milestone issues.
 5. Reconcile roadmap statements with merged E-H work.
 6. Separate released behavior from unreleased `main` behavior.
 7. Check examples against built package APIs.
@@ -248,3 +320,87 @@ GitHub resources require approval.
 10. Define a consistent evidence standard for marking work complete.
 11. Propose, but do not automatically apply, milestone status changes.
 12. Review priorities quarterly or when significant consumer evidence changes.
+
+### Governance review, 2026-12-23
+
+The code review used commit `fb32a658269c0d3df00e4a23aa3dfd2c20b70290`;
+GitHub counts below are a snapshot at approximately 16:58 UTC and will change.
+The issue inventory excludes pull requests and the milestone inventory includes
+both open and closed milestones. Reproduce the underlying paginated lists with:
+
+```sh
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=open&per_page=100'
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/milestones?state=all&per_page=100'
+```
+
+**T01, T03, T04, T11 — inventory and decisions.** There were 87 open issues:
+10 objective trackers (#185, #198, #224, #237, #289, #328, #350, #351,
+#353, #354), and 77 milestone-assigned tasks: I 1, J 12, L 12, M 12, Q 12,
+T 12, U 8, V 2, X 5, Y 1. There were 287 repository milestones, 188 open;
+111 open milestones had no open issues. Their milestone numbers are 1-24,
+35-79, 95-114, 116-121, 236-240, 254-255, 264, and 279-286. Review these
+as candidates, not automatic closures: zero open issues does not establish
+that a closed issue was completed or its acceptance criteria were met.
+In particular, #92 and #82 are closed as completed, and no D01-D15 milestone
+has an open issue; the earlier statement that #92 remained open was stale.
+The [PDF evidence](SECURITY.md#pdf-isolation-example) preserves the distinction
+between synthetic or emulator measurements and unmeasured physical devices.
+Propose closing D10 milestone 44 after owner review of #92 and the linked
+benchmark evidence; the other 110 candidates require individual review.
+Do not change unrelated milestone states without separate approval.
+
+**T02 and T05 — merged-code sampling.** The closed E-H trackers are #98,
+#114, #130 and #146. This is a representative check, not an independent audit
+of every closed issue: E01/E02 (#99/#100) are reflected in
+[`errors.py`](../Linux_MacOs_Windows%20support/src/api_format_fix/errors.py)
+and unsupported-format tests; F07/F08 (#121/#122) in
+[`test_docx_tables.py`](../Linux_MacOs_Windows%20support/tests/test_docx_tables.py)
+and [`test_docx_content_omissions.py`](../Linux_MacOs_Windows%20support/tests/test_docx_content_omissions.py);
+G CLI behavior in [`test_cli.py`](../Linux_MacOs_Windows%20support/tests/test_cli.py);
+and H01/H04 (#147/#150) in the workflow pinning and permission tests in
+[`test_coverage_gate.py`](../Linux_MacOs_Windows%20support/tests/test_coverage_gate.py).
+These support the roadmap statements without claiming that every feature or
+historical issue was reverified.
+
+**T06 — release boundary.** GitHub's latest release at review time was
+[`v0.3.0`](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/tag/v0.3.0),
+published 2026-12-09; this checkout contains later work. For example, Android
+now wraps malformed UTF-8 in `DocumentParseException` and rejects XML-invalid
+DOCX text, while npm's PDF reader supplies standard-font data. Those changes
+must not be attributed to the v0.3.0 tag. A GitHub release alone does not
+verify that every registry or Android distribution contains those changes.
+
+**T07 — examples.** The Python example ran against a freshly built wheel in
+an isolated environment. The npm example type-checked and ran against the
+built package; its packed consumer test also passed. The Android example runs
+as both a JVM unit test and a release-AAR consumer test. These checks do not
+establish device behavior or confirm published registry packages.
+On Windows, Python lint and build passed and the suite passed 394 tests with
+one Windows ACL skip; npm typecheck and build passed and the suite passed 125
+tests with the same platform-specific skip. Android unit, assembly, lint, and
+AAR-consumer checks passed with JDK 17 and the Android SDK.
+
+**T08 and T09 — fidelity and contracts.** The
+[shared vectors](../test-fixtures/cross-platform-contract.json) cover sampled
+UTF-8, DOCX whitespace, malformed inputs, hidden characters, capabilities,
+and limit units; platform tests also cover DOCX table/image omissions and
+HTML escaping. The [fidelity matrix](../README.md#conversion-fidelity-matrix)
+describes extraction rather than layout preservation. The
+[error and limit reference](API_REFERENCE.md#errors-and-limits) matches the
+typed-error and boundary tests, including per-part versus archive-total limits.
+This is sampled evidence, not proof for every input/output pair or an assurance
+that parser startup is bounded.
+
+**T10 and T12 — ongoing practice.** A completion decision must identify the
+issue and exact revision, acceptance criteria, code or documentation evidence,
+normal and boundary/failure checks where applicable, actual validation results
+and skips, unresolved limitations, and an owner-approved disposition. A closed
+issue or merged PR alone is insufficient. Revisit priorities at least quarterly
+or sooner when substantial consumer evidence changes; record the date, evidence,
+trade-offs and next review. This is a manual review cadence, not an automated
+schedule or a promise to alter priorities. The current review recommends
+retaining P1 for Objective I: #191 still lacks representative physical-device
+evidence. Retain the existing P2 priorities for L and M pending new consumer
+evidence; documented fidelity and glyph limitations remain, but this review
+did not establish a new consumer-impact basis for reprioritizing them. No
+priority change is recommended solely from issue or milestone counts.

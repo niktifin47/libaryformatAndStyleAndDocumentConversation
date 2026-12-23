@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 
@@ -92,10 +93,12 @@ def test_cli_prompts_before_removing_hidden_characters(
     assert destination.read_text(encoding="utf-8") == "Visiblehidden\n"
 
 
+@pytest.mark.parametrize("json_errors", [False, True])
 def test_cli_exits_with_130_when_the_prompt_is_cancelled(
-    monkeypatch: pytest.MonkeyPatch, capsys
+    monkeypatch: pytest.MonkeyPatch, capsys, json_errors,
 ):
-    monkeypatch.setattr(sys, "argv", ["api-format-fix", "input.md", "output.md"])
+    args = ["api-format-fix", "input.md", "output.md"]
+    monkeypatch.setattr(sys, "argv", [*args, "--json-errors"] if json_errors else args)
     monkeypatch.setattr(sys, "stdin", type("Terminal", (), {"isatty": lambda self: True})())
     monkeypatch.setattr(cli, "inspect_file", lambda path, **kwargs: ("finding",))
 
@@ -108,7 +111,14 @@ def test_cli_exits_with_130_when_the_prompt_is_cancelled(
         cli.main()
 
     assert error.value.code == 130
-    assert capsys.readouterr().err == "\nCancelled.\n"
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    if json_errors:
+        assert json.loads(captured.err) == {
+            "error": {"kind": "cancelled", "message": "Cancelled.", "exitCode": 130},
+        }
+    else:
+        assert captured.err == "\nCancelled.\n"
 
 
 def test_cli_reports_malformed_pdf_concisely(
@@ -297,7 +307,9 @@ def test_stdio_carries_only_document_bytes_and_enforces_input_limit():
 
 
 def test_format_overrides_replace_both_path_extensions(tmp_path):
-    source, output = tmp_path / "input", tmp_path / "output.txt"
+    folder = tmp_path / "caf\u00e9 docs"
+    folder.mkdir()
+    source, output = folder / "entr\u00e9e.md", folder / "r\u00e9sultat.txt"
     source.write_text("<h1>Visible</h1>", encoding="utf-8")
     result = _run_cli(str(source), "--input-format", "HTML", str(output), "--output-format", "md")
     assert result.returncode == 0, result.stderr
@@ -312,9 +324,14 @@ def test_batch_preflights_name_collisions_and_existing_destinations(tmp_path):
     second.write_text("# Second", encoding="utf-8")
     collision.write_text("# Collision", encoding="utf-8")
     args = ("--output-dir", str(tmp_path), "--output-format", "html", str(first))
-    assert b"Batch output name collision" in _run_cli(*args, str(collision)).stderr
+    conflict = _run_cli(*args, str(collision))
+    assert conflict.returncode == 2
+    assert b"Batch output name collision" in conflict.stderr
+    assert not list(tmp_path.glob("*.html"))
     second_output.write_text("sentinel", encoding="utf-8")
-    assert b"Batch output already exists" in _run_cli(*args, str(second)).stderr
+    existing = _run_cli(*args, str(second))
+    assert existing.returncode == 2
+    assert b"Batch output already exists" in existing.stderr
     assert not first_output.exists()
     assert second_output.read_text(encoding="utf-8") == "sentinel"
     second_output.unlink()
@@ -323,6 +340,82 @@ def test_batch_preflights_name_collisions_and_existing_destinations(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "First" in first_output.read_text(encoding="utf-8")
     assert "Second" in second_output.read_text(encoding="utf-8")
+
+
+def test_batch_keeps_completed_output_and_stops_before_later_inputs(tmp_path):
+    first, missing, last = (tmp_path / name for name in ("first.md", "missing.md", "last.md"))
+    first.write_text("# First", encoding="utf-8")
+    last.write_text("# Last", encoding="utf-8")
+    result = _run_cli(
+        "--output-dir", str(tmp_path), "--output-format", "html", "--json-errors",
+        str(first), str(missing), str(last),
+    )
+    assert result.returncode == 2
+    error = json.loads(result.stderr)["error"]
+    assert (error["kind"], error["exitCode"]) == ("conversion", 2)
+    assert missing.name in error["message"]
+    assert sorted(path.name for path in tmp_path.glob("*.html")) == ["first.html"]
+    assert "<h1>First</h1>" in (tmp_path / "first.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="chmod does not set Windows directory ACLs")
+def test_batch_reports_denied_output_directory(tmp_path):
+    source = tmp_path / "input.md"
+    source.write_text("# Input", encoding="utf-8")
+    output = tmp_path / "output"
+    output.mkdir()
+    output.chmod(0o500)
+    try:
+        if os.access(output, os.W_OK):
+            pytest.skip("Current user can write despite directory mode")
+        result = _run_cli(
+            "--output-dir", str(output), "--output-format", "html", "--json-errors", str(source),
+        )
+        assert result.returncode == 2
+        assert result.stdout == b""
+        error = json.loads(result.stderr)["error"]
+        assert (error["kind"], error["exitCode"]) == ("conversion", 2)
+        assert "Permission denied" in error["message"]
+        assert not list(output.iterdir())
+    finally:
+        output.chmod(0o700)
+
+
+def test_docx_stream_rejects_empty_and_truncated_input_and_keeps_warnings_off_stdout():
+    binary = _run_cli(
+        "-", "-", "--input-format", "md", "--output-format", "docx",
+        "--remove-hidden-characters", data="Visible\u2066hidden\u2069".encode(),
+    )
+    assert binary.returncode == 0, binary.stderr
+    assert binary.stdout.startswith(b"PK\x03\x04")
+    assert b"suspicious invisible/control character" in binary.stderr
+
+    args = ("-", "-", "--input-format", "docx", "--output-format", "md", "--json-errors")
+    round_trip = _run_cli(*args, data=binary.stdout)
+    assert round_trip.returncode == 0, round_trip.stderr
+    assert round_trip.stdout == b"Visiblehidden\n"
+    for data in (b"", binary.stdout[: len(binary.stdout) // 2]):
+        invalid = _run_cli(*args, data=data)
+        assert invalid.returncode == 2
+        assert invalid.stdout == b""
+        error = json.loads(invalid.stderr)["error"]
+        assert (error["kind"], error["exitCode"]) == ("conversion", 2)
+        assert "Could not read DOCX" in error["message"]
+
+
+def test_closed_stdout_pipe_exits_nonzero():
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "wb") as stdout:
+        result = subprocess.run(
+            [sys.executable, "-m", "api_format_fix.cli", "-", "-",
+             "--input-format", "md", "--output-format", "md", "--json-errors"],
+            input=b"document text\n" * 8192, stdout=stdout, stderr=subprocess.PIPE,
+            check=False, timeout=20,
+        )
+    assert result.returncode > 0
+    expected = (b"Broken pipe", b"[Errno 22] Invalid argument") if sys.platform == "win32" else (b"Broken pipe",)
+    assert any(message in result.stderr for message in expected), result.stderr
 
 
 def test_preview_and_conversion_share_validated_style_config(tmp_path):

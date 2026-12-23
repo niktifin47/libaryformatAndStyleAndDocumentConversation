@@ -13,8 +13,48 @@
       "outputFormat": ".md",
       "input": "A résumé for API consumers.",
       "expected": "A résumé for API consumers.\n"
+    },
+    {
+      "name": "UTF-8 byte input with mixed newlines and supplementary text",
+      "inputFormat": ".txt",
+      "outputFormat": ".md",
+      "input": "Cafe\u0301 \ud83d\ude00\r\n\r\n\u6587\u5b57\r\rLast line\n",
+      "expected": "Cafe\u0301 \ud83d\ude00\n\n\u6587\u5b57\n\nLast line\n"
+    },
+    {
+      "name": "adjacent heading and list blocks with ordered restart",
+      "inputFormat": ".md",
+      "outputFormat": ".md",
+      "input": "## Steps\n1. First\n2. Second\n- Aside\n## Next\n1. Restarted\n2. Next item",
+      "expected": "## Steps\n\n1. First\n2. Second\n\n- Aside\n\n## Next\n\n1. Restarted\n2. Next item\n"
     }
   ],
+  "malformedInputs": [
+    {
+      "name": "truncated multibyte UTF-8 after a valid non-ASCII prefix",
+      "inputFormat": ".md",
+      "bytes": [195, 169, 226, 130],
+      "diagnosticPrefix": "Could not decode .MD document as UTF-8 at byte offset 2."
+    },
+    {
+      "name": "invalid DOCX container",
+      "inputFormat": ".docx",
+      "bytes": [80, 75, 3, 4],
+      "diagnosticPrefix": "Could not read DOCX document"
+    }
+  ],
+  "docxWhitespace": {
+    "xml": "docx-whitespace.xml",
+    "expected": "A\tB\nCD\nEF\n"
+  },
+  "hiddenCharacters": {
+    "input": "# Title\n\n\ud83d\udc69\u200d\ud83d\udcbb\u200bA\u00a0B",
+    "findings": [
+      { "blockIndex": 1, "offset": 3, "codepoint": "U+200B" },
+      { "blockIndex": 1, "offset": 5, "codepoint": "U+00A0" }
+    ],
+    "cleaned": "# Title\n\n\ud83d\udc69\u200d\ud83d\udcbbA B\n"
+  },
   "rtfCases": [
     {
       "name": "consecutive paragraph controls",

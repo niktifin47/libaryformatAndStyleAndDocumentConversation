@@ -22,6 +22,10 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    sourceSets.getByName("test").kotlin.directories.add(
+        "../../android/src/test/kotlin/com/niktifin47/examples",
+    )
 }
 
 kotlin {

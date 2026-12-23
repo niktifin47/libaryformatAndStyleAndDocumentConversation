@@ -409,10 +409,9 @@ Reconciliation for the related trackers:
 - **#92 / D10:** retain the closed state. Its deterministic benchmark and
   caveats remain the original investigation; #390 adds Objective I evidence and
   explicitly corrects any reading of "worst case" as a universal guarantee.
-- **#82 / Objective D:** all D01-D15 issue milestones are closed, so the
-  tracker has completed its linked scope. Closing the tracker itself is a
-  project-management action, not a parser decision, and should be recorded
-  separately after owner review.
+- **#82 / Objective D:** the tracker and its D01-D15 issues are closed.
+  Their repository milestones were still open with no open issues when checked
+  on 2026-12-23; their status requires separate human review and approval.
 - **#185 / Objective I:** #191 is the only remaining implementation gap after
   #197; keep the tracker open until representative Android evidence is
   available or the objective is intentionally replanned.

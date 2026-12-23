@@ -154,11 +154,34 @@ def test_shared_capabilities_match_cross_platform_contract():
 
 def test_shared_conversion_fixtures_match_expected_markdown():
     for case in _cross_platform_contract()["conversions"]:
+        for data in (case["input"], case["input"].encode("utf-8")):
+            assert format_content(data, case["inputFormat"], case["outputFormat"]) == (
+                case["expected"]
+            ), case["name"]
+
+
+@pytest.mark.parametrize(
+    "case", _cross_platform_contract()["malformedInputs"], ids=lambda case: case["name"]
+)
+def test_shared_malformed_inputs_report_parse_errors(case):
+    with pytest.raises(DocumentParseError) as error:
+        format_content(bytes(case["bytes"]), case["inputFormat"], ".md")
+    assert str(error.value).startswith(case["diagnosticPrefix"])
+
+
+def test_shared_hidden_character_inspection_and_cleanup():
+    case = _cross_platform_contract()["hiddenCharacters"]
+    findings = inspect_document(parse_markdown(case["input"]))
+    assert [
+        {"blockIndex": item.block_index, "offset": item.offset, "codepoint": item.codepoint}
+        for item in findings
+    ] == case["findings"]
+    with pytest.warns(UserWarning, match="Text is preserved"):
+        assert format_content(case["input"], ".md", ".md") == case["input"] + "\n"
+    with pytest.warns(UserWarning, match="suspicious invisible/control character"):
         assert format_content(
-            case["input"],
-            case["inputFormat"],
-            case["outputFormat"],
-        ) == case["expected"], case["name"]
+            case["input"], ".md", ".md", remove_hidden_characters=True
+        ) == case["cleaned"]
 
 
 def test_rtf_cases_match_cross_platform_contract():
@@ -1052,7 +1075,9 @@ def test_docx_preserves_tabs_and_breaks_and_omits_deleted_text():
     original = BytesIO()
     WordDocument().save(original)
     source = BytesIO()
-    document_xml = b"""<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>A</w:t><w:tab/><w:t>B</w:t><w:br/><w:t>C</w:t><w:br w:type="page"/><w:t>D</w:t><w:cr/><w:t>E</w:t></w:r><w:del><w:r><w:delText>Removed</w:delText></w:r></w:del><w:r><w:t>F</w:t></w:r></w:p></w:body></w:document>"""
+    case = _cross_platform_contract()["docxWhitespace"]
+    fixture_path = Path(__file__).resolve().parents[2] / "test-fixtures" / case["xml"]
+    document_xml = fixture_path.read_bytes()
     with ZipFile(original) as archive, ZipFile(source, "w") as rewritten:
         for item in archive.infolist():
             contents = archive.read(item.filename)
@@ -1062,8 +1087,7 @@ def test_docx_preserves_tabs_and_breaks_and_omits_deleted_text():
 
     rendered = format_content(source.getvalue(), ".docx", ".md")
 
-    assert rendered == "A\tB\nCD\nEF\n"
-    assert "Removed" not in rendered
+    assert rendered == case["expected"]
 
 
 def test_malformed_odt_is_reported_with_format_context():

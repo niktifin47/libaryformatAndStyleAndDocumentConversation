@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { constants } from "node:fs";
+import { access, chmod, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
@@ -10,6 +12,8 @@ import { VERSION } from "../src/index.ts";
 import { PromptCancelledError, createPrompt, main } from "../src/main.ts";
 import type { CliIo } from "../src/main.ts";
 import { docx, makePdf, withTempDir } from "./helpers.ts";
+
+const cliEntry = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 
 function runCli(
   args: string[],
@@ -60,7 +64,7 @@ test("CLI diagnostics cover every declared optional peer with and without resolu
 
   const blocked = spawnSync(process.execPath, [
     "--import", new URL("./support/block-pdf-packages.ts", import.meta.url).href,
-    fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "--diagnostics",
+    cliEntry, "--diagnostics",
   ], { encoding: "utf8" });
   assert.equal(blocked.status, 0, blocked.stderr);
   assert.deepEqual(
@@ -187,6 +191,12 @@ test("CLI exits with 130 and writes nothing when the prompt is cancelled", async
 
     assert.equal(result.code, 130);
     assert.match(result.stderr, /Cancelled\./);
+    const json = await runCli([source, destination, "--json-errors"], { tty: true, cancel: true });
+    assert.equal(json.code, 130);
+    assert.equal(json.stdout, "");
+    assert.deepEqual(JSON.parse(json.stderr), {
+      error: { kind: "cancelled", message: "Cancelled.", exitCode: 130 },
+    });
     await assert.rejects(stat(destination), { code: "ENOENT" });
   });
 });
@@ -315,8 +325,10 @@ test("stdin and stdout carry only document bytes and honor the input limit", asy
 
 test("format overrides replace both path extensions", async () => {
   await withTempDir(async (directory) => {
-    const input = join(directory, "input");
-    const output = join(directory, "output.txt");
+    const folder = join(directory, "caf\u00e9 docs");
+    await mkdir(folder);
+    const input = join(folder, "entr\u00e9e.md");
+    const output = join(folder, "r\u00e9sultat.txt");
     await writeFile(input, "<h1>Visible</h1>");
     const result = await runCli([input, "--input-format", "HTML", output, "--output-format", "md"]);
     assert.equal(result.code, 0);
@@ -336,9 +348,14 @@ test("batch preflights name collisions and existing destinations before writing"
     await writeFile(second, "# Second");
     await writeFile(collision, "# Collision");
     const args = ["--output-dir", directory, "--output-format", "html"];
-    assert.match((await runCli([...args, first, collision])).stderr, /Batch output name collision/);
+    const conflict = await runCli([...args, first, collision]);
+    assert.equal(conflict.code, 2);
+    assert.match(conflict.stderr, /Batch output name collision/);
+    await assert.rejects(stat(firstOutput), { code: "ENOENT" });
     await writeFile(secondOutput, "sentinel");
-    assert.match((await runCli([...args, first, second])).stderr, /Batch output already exists/);
+    const existing = await runCli([...args, first, second]);
+    assert.equal(existing.code, 2);
+    assert.match(existing.stderr, /Batch output already exists/);
     await assert.rejects(stat(firstOutput), { code: "ENOENT" });
     assert.equal(await readFile(secondOutput, "utf8"), "sentinel");
     await unlink(secondOutput);
@@ -346,6 +363,104 @@ test("batch preflights name collisions and existing destinations before writing"
     assert.equal(result.code, 0);
     assert.match(await readFile(firstOutput, "utf8"), /First/);
     assert.match(await readFile(secondOutput, "utf8"), /Second/);
+  });
+});
+
+test("batch keeps completed output and stops before processing later inputs", async () => {
+  await withTempDir(async (directory) => {
+    const first = join(directory, "first.md");
+    const missing = join(directory, "missing.md");
+    const last = join(directory, "last.md");
+    await writeFile(first, "# First");
+    await writeFile(last, "# Last");
+    const result = await runCli([
+      "--output-dir", directory, "--output-format", "html", "--json-errors", first, missing, last,
+    ]);
+    assert.equal(result.code, 2);
+    const { error } = JSON.parse(result.stderr);
+    assert.equal(error.kind, "conversion");
+    assert.equal(error.exitCode, 2);
+    assert.match(error.message, /missing\.md/);
+    assert.deepEqual((await readdir(directory)).filter((name) => name.endsWith(".html")), ["first.html"]);
+    assert.match(await readFile(join(directory, "first.html"), "utf8"), /<h1>First<\/h1>/);
+  });
+});
+
+test("batch reports a denied output directory", {
+  skip: process.platform === "win32" && "chmod does not set Windows directory ACLs",
+}, async (t) => {
+  await withTempDir(async (directory) => {
+    const input = join(directory, "input.md");
+    const output = join(directory, "output");
+    await writeFile(input, "# Input");
+    await mkdir(output, { mode: 0o500 });
+    try {
+      const writable = await access(output, constants.W_OK).then(
+        () => true,
+        (error) => {
+          assert.equal(error.code, "EACCES");
+          return false;
+        },
+      );
+      if (writable) {
+        t.skip("Current user can write despite directory mode");
+        return;
+      }
+      const result = await runCli(["--output-dir", output, "--output-format", "html", "--json-errors", input]);
+      assert.equal(result.code, 2);
+      assert.equal(result.stdout, "");
+      const { error } = JSON.parse(result.stderr);
+      assert.equal(error.kind, "conversion");
+      assert.equal(error.exitCode, 2);
+      assert.match(error.message, /EACCES/);
+      assert.deepEqual(await readdir(output), []);
+    } finally {
+      await chmod(output, 0o700);
+    }
+  });
+});
+
+test("DOCX streams reject empty and truncated input and keep warnings off stdout", () => {
+  const binary = spawnSync(process.execPath, [
+    cliEntry, "-", "-", "--input-format", "md", "--output-format", "docx", "--remove-hidden-characters",
+  ], { input: "Visible\u2066hidden\u2069", timeout: 20_000 });
+  assert.ifError(binary.error);
+  assert.equal(binary.status, 0, binary.stderr.toString());
+  assert.deepEqual(binary.stdout.subarray(0, 4), Buffer.from([0x50, 0x4b, 3, 4]));
+  assert.match(binary.stderr.toString(), /suspicious invisible\/control character/);
+
+  const args = [cliEntry, "-", "-", "--input-format", "docx", "--output-format", "md", "--json-errors"];
+  const roundTrip = spawnSync(process.execPath, args, { input: binary.stdout, timeout: 20_000 });
+  assert.ifError(roundTrip.error);
+  assert.equal(roundTrip.status, 0, roundTrip.stderr.toString());
+  assert.equal(roundTrip.stdout.toString(), "Visiblehidden\n");
+  for (const input of [Buffer.alloc(0), binary.stdout.subarray(0, binary.stdout.length / 2)]) {
+    const invalid = spawnSync(process.execPath, args, { input, timeout: 20_000 });
+    assert.ifError(invalid.error);
+    assert.equal(invalid.status, 2);
+    assert.equal(invalid.stdout.length, 0);
+    const { error } = JSON.parse(invalid.stderr.toString());
+    assert.equal(error.kind, "conversion");
+    assert.equal(error.exitCode, 2);
+    assert.match(error.message, /Could not read DOCX/);
+  }
+});
+
+test("a closed stdout pipe exits nonzero", async () => {
+  await withTempDir(async (directory) => {
+    const input = join(directory, "input.md");
+    await writeFile(input, "document text\n".repeat(8192));
+    const child = spawn(process.execPath, [
+      cliEntry, input, "-", "--output-format", "md", "--json-errors",
+    ], { stdio: ["ignore", "pipe", "pipe"], timeout: 20_000 });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+    const closed = once(child, "close");
+    child.stdout.destroy();
+    const [code, signal] = await closed;
+    assert.equal(signal, null);
+    assert.ok(typeof code === "number" && code > 0, stderr);
+    assert.match(stderr, /EPIPE|broken pipe/i);
   });
 });
 
