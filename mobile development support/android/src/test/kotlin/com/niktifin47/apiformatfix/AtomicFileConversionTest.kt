@@ -182,6 +182,37 @@ class AtomicFileConversionTest {
     }
 
     @Test
+    fun cleanupFailuresAreSuppressedOnTheOriginalWriteFailure() {
+        val output = temporary.newFile("output.md").apply { writeText("previous") }
+        for (throwsSecurityException in listOf(false, true)) {
+            val failure = IOException("write failure")
+            val thrown = assertThrows(IOException::class.java) {
+                writeFileAtomically(
+                    output,
+                    "replacement".toByteArray(),
+                    removeTemporary = {
+                        if (throwsSecurityException) throw SecurityException("cleanup denied")
+                        false
+                    },
+                ) { file ->
+                    object : FilterOutputStream(file.outputStream()) {
+                        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                            throw failure
+                        }
+                    }
+                }
+            }
+            assertSame(failure, thrown)
+            assertEquals(1, thrown.suppressed.size)
+            assertTrue(
+                if (throwsSecurityException) thrown.suppressed[0] is SecurityException
+                else thrown.suppressed[0] is IOException,
+            )
+            assertEquals("previous", output.readText())
+        }
+    }
+
+    @Test
     fun replacementFailureRemovesTemporaryFile() {
         val directory = temporary.newFolder("output.md")
         val marker = directory.resolve("keep").apply { writeText("original") }

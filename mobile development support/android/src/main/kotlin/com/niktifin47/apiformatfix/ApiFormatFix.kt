@@ -41,6 +41,7 @@ private const val MAX_XML_NESTING_DEPTH = 256
 internal fun writeFileAtomically(
     destination: File,
     data: ByteArray,
+    removeTemporary: (File) -> Boolean = { it.delete() },
     openOutput: (File) -> OutputStream = { it.outputStream() },
 ) {
     val target = destination.absoluteFile
@@ -54,8 +55,12 @@ internal fun writeFileAtomically(
             throw IOException("Could not replace the output file.", error)
         }
     } catch (error: Throwable) {
-        if (!temporary.delete() && temporary.exists()) {
-            error.addSuppressed(IOException("Could not remove the temporary output file."))
+        try {
+            if (!removeTemporary(temporary) && temporary.exists()) {
+                error.addSuppressed(IOException("Could not remove the temporary output file."))
+            }
+        } catch (cleanupError: SecurityException) {
+            error.addSuppressed(cleanupError)
         }
         throw error
     }
