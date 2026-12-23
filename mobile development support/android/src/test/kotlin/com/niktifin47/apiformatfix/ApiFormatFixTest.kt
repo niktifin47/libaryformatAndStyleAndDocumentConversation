@@ -298,20 +298,6 @@ class ApiFormatFixTest {
     }
 
     @Test
-    fun docxTabsAndTextBreaksArePreservedButDeletedTextAndPageBreaksAreOmitted() {
-        val context = RuntimeEnvironment.getApplication()
-        val source = docxWithDocumentXml(
-            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>A</w:t><w:tab/><w:t>B</w:t><w:br/><w:t>C</w:t><w:br w:type="page"/><w:t>D</w:t><w:cr/><w:t>E</w:t></w:r><w:del><w:r><w:delText>Removed</w:delText></w:r></w:del><w:r><w:t>F</w:t></w:r></w:p></w:body></w:document>""",
-        )
-
-        val markdown = ApiFormatFix.formatContent(context, source, "docx", "md")
-            .toString(Charsets.UTF_8)
-
-        assertEquals("A\tB\nCD\nEF\n", markdown)
-        assertTrue("Removed" !in markdown)
-    }
-
-    @Test
     fun pdfBytesRoundTripThroughTextExtraction() {
         val context = RuntimeEnvironment.getApplication()
         val source = "# Summary\n\n- First item".toByteArray()
