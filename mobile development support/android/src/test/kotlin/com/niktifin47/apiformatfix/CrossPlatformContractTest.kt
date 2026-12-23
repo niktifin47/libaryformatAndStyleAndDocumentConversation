@@ -3,8 +3,10 @@ package com.niktifin47.apiformatfix
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +18,39 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class CrossPlatformContractTest {
+    @Test
+    fun docxExtractionFidelityMatchesTheSharedFixture() {
+        val context = RuntimeEnvironment.getApplication()
+        val fixture = readFixture("extraction-fidelity.json")
+        val entries = fixture.getJSONObject("docxEntries")
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            for (name in entries.keys()) {
+                val value = entries.get(name)
+                val xml = if (value is JSONArray) value.strings().joinToString("\n") else entries.getString(name)
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(xml.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
+        val source = output.toByteArray()
+        val actual = ApiFormatFix.formatContent(context, source, ".docx", ".md").toString(Charsets.UTF_8)
+        assertEquals(fixture.getJSONObject("docxMarkdown").getString("npmAndAndroid"), actual)
+
+        val html = ApiFormatFix.formatContent(context, source, ".docx", ".html").toString(Charsets.UTF_8)
+        assertTrue(html.contains("<p>Visible link label</p>"))
+        assertFalse(html.contains("https://example.invalid/destination"))
+    }
+
+    @Test
+    fun pdfExtractionFollowsStreamOrderForTheSharedTwoColumnSample() {
+        val context = RuntimeEnvironment.getApplication()
+        val fixture = readFixture("extraction-fidelity.json")
+        val source = fixture.getJSONArray("pdfLines").strings().joinToString("\n").toByteArray(Charsets.US_ASCII)
+        val markdown = ApiFormatFix.formatContent(context, source, ".pdf", ".md").toString(Charsets.UTF_8)
+        assertEquals(fixture.getJSONArray("pdfWords").strings(), markdown.trim().split(Regex("\\s+")))
+    }
+
     @Test
     fun sharedConversionFixturesMatchExpectedMarkdown() {
         val context = RuntimeEnvironment.getApplication()
@@ -150,7 +185,11 @@ class CrossPlatformContractTest {
         }
     }
 
-    private fun contract(): JSONObject = JSONObject(readResource("cross-platform-contract.json"))
+    private fun JSONArray.strings(): List<String> = List(length(), ::getString)
+
+    private fun contract(): JSONObject = readFixture("cross-platform-contract.json")
+
+    private fun readFixture(name: String): JSONObject = JSONObject(readResource(name))
 
     private fun readResource(name: String): String {
         val stream = requireNotNull(javaClass.getResourceAsStream("/$name"))
