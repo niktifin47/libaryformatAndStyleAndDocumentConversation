@@ -238,6 +238,8 @@ Android DOCX output rejects XML-forbidden controls and unpaired surrogates with
 `DocumentParseException`. Opt-in hidden-character cleanup runs first, preserves
 list starts/restarts, and does not silently sanitize characters outside its
 documented scope. See [the error contract](docs/ERROR_MIGRATION.md#android-comniktifin47apiformatfix).
+Android DOCX input also rejects incomplete parsed XML and inconsistent ZIP
+metadata rather than returning partial text.
 Android HTML still uses browser-default heading sizes: `headingSizePt` affects
 DOCX/PDF, not HTML. Changing that appearance (W03) is deferred.
 Positive finite `fontSizePt` and `headingSizePt` values are accepted without an

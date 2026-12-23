@@ -132,9 +132,9 @@ The rename is atomic on filesystems that provide Android's same-directory
 entries are not explicitly synced. Replacing a file does not preserve its
 permissions or other metadata, and replaces a destination symlink itself.
 Callers must choose trusted paths and writable directories, protect temporary
-files and handle `IOException`. Files are buffered in memory; set
-`ResourceLimits.maxInputBytes` to limit bytes read, but do not treat it as a
-CPU or memory sandbox.
+files and handle `IOException`. Files are buffered in memory; when
+`ResourceLimits.maxInputBytes` is set, the reader consumes at most one byte
+beyond that limit to detect oversized input. It is not a CPU or memory sandbox.
 
 ## Local module considerations
 

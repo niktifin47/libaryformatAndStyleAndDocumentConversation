@@ -2,8 +2,11 @@ package com.niktifin47.apiformatfix
 
 import android.system.ErrnoException
 import android.system.Os
+import java.io.ByteArrayInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
@@ -76,6 +79,58 @@ class AtomicFileConversionTest {
 
         assertEquals("previous", output.readText())
         assertEquals(setOf("input.docx", "output.md"), temporary.root.list()!!.toSet())
+    }
+
+    @Test
+    fun malformedUtf8AtFileBufferBoundaryPreservesDestination() {
+        val input = temporary.newFile("input.txt").apply {
+            writeBytes(ByteArray(8191) { 'a'.code.toByte() } + byteArrayOf(0xe2.toByte(), 0x82.toByte()))
+        }
+        val output = temporary.newFile("output.md").apply { writeText("previous") }
+        val error = assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatFile(RuntimeEnvironment.getApplication(), input, output)
+        }
+        assertTrue(error.message!!.contains("byte offset 8191"))
+        assertTrue(error.cause is CharacterCodingException)
+        assertEquals("previous", output.readText())
+    }
+
+    @Test
+    fun fileInputReadsAtMostOneBytePastLimitAndClosesOnFailure() {
+        val input = object : ByteArrayInputStream(ByteArray(20)) {
+            var consumed = 0
+            var closed = false
+
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                val count = super.read(bytes, offset, length)
+                if (count > 0) consumed += count
+                return count
+            }
+
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+        assertThrows(ResourceLimitException::class.java) {
+            ApiFormatFix.readFileInput(input, ".txt", ResourceLimits(maxInputBytes = 4))
+        }
+        assertEquals(5, input.consumed)
+        assertTrue(input.closed)
+
+        val failure = IOException("read failure")
+        val failingInput = object : InputStream() {
+            var closed = false
+            override fun read(): Int = throw failure
+            override fun close() {
+                closed = true
+            }
+        }
+        val thrown = assertThrows(IOException::class.java) {
+            ApiFormatFix.readFileInput(failingInput, ".txt", null)
+        }
+        assertSame(failure, thrown)
+        assertTrue(failingInput.closed)
     }
 
     @Test

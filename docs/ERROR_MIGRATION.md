@@ -71,6 +71,12 @@ val html = try {
 Android's PDF dependency is resolved by Gradle, so there is no equivalent
 runtime missing-optional-library exception to migrate.
 
+Android DOCX input now rejects prematurely ended document or numbering XML and
+inconsistent ZIP directory or entry metadata with `DocumentParseException`.
+Some earlier revisions accepted these malformed inputs and returned partial
+text. ZIP entry names and parser messages are omitted from public error
+summaries; underlying causes can still contain document data.
+
 Android DOCX heading styles with an overflowing numeric level now raise
 `DocumentParseException` with the original `NumberFormatException` as cause.
 Representable levels retain the existing 1-6 clamp; non-heading styles remain

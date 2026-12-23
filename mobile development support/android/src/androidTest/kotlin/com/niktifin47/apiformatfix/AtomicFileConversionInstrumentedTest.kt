@@ -2,9 +2,12 @@ package com.niktifin47.apiformatfix
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -14,6 +17,34 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AtomicFileConversionInstrumentedTest {
+    @Test
+    fun docxValidationUsesAndroidZipAndXmlParsers() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val valid = ApiFormatFix.formatContent(context, "Title", "txt", "docx")
+        assertEquals(
+            "Title\n",
+            ApiFormatFix.formatContent(context, valid, "docx", "md").toString(Charsets.UTF_8),
+        )
+        val invalidOffset = valid.copyOf()
+        val end = invalidOffset.size - 22
+        invalidOffset[end + 16] = (invalidOffset[end + 16].toInt() xor 1).toByte()
+        assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, invalidOffset, "docx", "md")
+        }
+
+        val brokenXml = ByteArrayOutputStream().also { output ->
+            ZipOutputStream(output).use { zip ->
+                zip.putNextEntry(ZipEntry("word/document.xml"))
+                zip.write("<root><child>".toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        val error = assertThrows(DocumentParseException::class.java) {
+            ApiFormatFix.formatContent(context, brokenXml, "docx", "md")
+        }
+        assertTrue(error.cause is org.xmlpull.v1.XmlPullParserException)
+    }
+
     @Test
     fun conversionReplacesFileAndFailuresPreserveIt() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
