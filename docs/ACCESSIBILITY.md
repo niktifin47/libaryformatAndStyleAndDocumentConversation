@@ -27,10 +27,10 @@ To reproduce the core probes, install the Python package with its `docx` and
 `pdf` extras, or use the checkout sources with those extras installed:
 
 ```text
-python scripts/audit_accessibility.py audit-output
+python docs/examples/audit_accessibility.py audit-output
 ```
 
-The [probe](../scripts/audit_accessibility.py) generates HTML, DOCX and PDF
+The [probe](examples/audit_accessibility.py) generates HTML, DOCX and PDF
 samples and prints the contrast, language, DOCX styles, PDF extraction order,
 and catalog results. Measurements below used Python 3.14, python-docx 1.2,
 ReportLab 5.1 and pypdf 7.0. Chromium and the two DOCX engines were checked

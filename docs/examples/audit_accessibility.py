@@ -1,4 +1,4 @@
-"""Reproduce the Python output probes in docs/ACCESSIBILITY.md."""
+"""Runnable example for the Python output probes in docs/ACCESSIBILITY.md."""
 
 import argparse
 from io import BytesIO
