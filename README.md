@@ -187,6 +187,10 @@ The `canRead`/`canWrite` flags match across the three APIs for their shared
 formats; optional dependency metadata is platform-specific and is not exposed
 by the Android capability model.
 
+For guidance on heading and list semantics, document language, print
+contrast, and tagged PDF limitations, see
+[Accessibility of generated documents](docs/ACCESSIBILITY.md).
+
 ## Kotlin and Android
 
 The `android` Gradle module provides a native Kotlin API for Android (minimum SDK 23). Android currently supports `.md`, `.cv`, `.txt`, `.docx`, and `.pdf` inputs, and `.md`, `.cv`, `.html`, `.docx`, and `.pdf` outputs. Unlike the Python package, Android does not support HTML, reStructuredText, TeX, RTF, or ODT input. Those formats are explicitly gated: attempts to read them fail with `UnsupportedFormatException`, and the Android capability API reports no read capability for them. Add the module to an Android project and call:

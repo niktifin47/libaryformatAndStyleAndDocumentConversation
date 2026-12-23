@@ -125,6 +125,9 @@ documented built-in-font limitations; do not duplicate closed #115 or #118.
 HTML, DOCX, and PDF use styles, and custom color contrast is not
 automatically checked. Existing formatting remains the baseline.
 
+See the [accessibility evaluation](ACCESSIBILITY.md) for reproduction steps,
+measured findings, and follow-up priorities.
+
 1. Define an accessibility evaluation checklist for generated output.
 2. Check HTML heading order for representative input.
 3. Check list semantics in generated HTML.
