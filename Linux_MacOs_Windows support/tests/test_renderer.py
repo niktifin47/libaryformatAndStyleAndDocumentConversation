@@ -719,7 +719,7 @@ def test_duplicate_document_entries_currently_use_last_entry(suffix: str):
 
 @pytest.mark.parametrize("suffix", [".docx", ".odt"])
 def test_malformed_zip_directory_metadata_current_python_behavior(suffix: str):
-    from zipfile import ZipFile
+    from zipfile import ZIP_DEFLATED, ZipFile
 
     if suffix == ".docx":
         source = format_content("text", ".md", ".docx")
@@ -761,21 +761,31 @@ def test_malformed_zip_directory_metadata_current_python_behavior(suffix: str):
     part = "word/document.xml" if suffix == ".docx" else "content.xml"
     with ZipFile(BytesIO(source)) as archive:
         info = archive.getinfo(part)
+        assert info.compress_type == ZIP_DEFLATED
+        assert info.compress_size > 1
+        assert not info.flag_bits & 0x08
         local = info.header_offset
         data_start = (
             local + 30
             + int.from_bytes(source[local + 26 : local + 28], "little")
             + int.from_bytes(source[local + 28 : local + 30], "little")
         )
-        removed = data_start + info.compress_size - 1
-    truncated = bytearray(source[:removed] + source[removed + 1 :])
-    cursor = directory - 1
-    new_end = end - 1
+        remaining_size = info.compress_size // 2
+        removed = data_start + remaining_size
+        removed_size = info.compress_size - remaining_size
+    truncated = bytearray(source[:removed] + source[removed + removed_size :])
+    truncated[local + 18 : local + 22] = remaining_size.to_bytes(4, "little")
+    cursor = directory - removed_size
+    new_end = end - removed_size
     while cursor < new_end:
         assert truncated[cursor : cursor + 4] == b"PK\x01\x02"
         local_offset = int.from_bytes(truncated[cursor + 42 : cursor + 46], "little")
+        if local_offset == local:
+            truncated[cursor + 20 : cursor + 24] = remaining_size.to_bytes(4, "little")
         if local_offset > removed:
-            truncated[cursor + 42 : cursor + 46] = (local_offset - 1).to_bytes(4, "little")
+            truncated[cursor + 42 : cursor + 46] = (
+                local_offset - removed_size
+            ).to_bytes(4, "little")
         cursor += (
             46
             + int.from_bytes(truncated[cursor + 28 : cursor + 30], "little")
@@ -783,7 +793,9 @@ def test_malformed_zip_directory_metadata_current_python_behavior(suffix: str):
             + int.from_bytes(truncated[cursor + 32 : cursor + 34], "little")
         )
     assert cursor == new_end
-    truncated[new_end + 16 : new_end + 20] = (directory - 1).to_bytes(4, "little")
+    truncated[new_end + 16 : new_end + 20] = (directory - removed_size).to_bytes(4, "little")
+    with ZipFile(BytesIO(truncated)) as archive:
+        assert archive.getinfo(part).compress_size == remaining_size
     with pytest.raises(DocumentParseError):
         format_content(bytes(truncated), suffix, ".md")
 
