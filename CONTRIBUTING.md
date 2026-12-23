@@ -562,9 +562,9 @@ OS/version matrix and uploads coverage and test diagnostics on failure.
   test output.
 - CI keeps the full OS/Python and Linux distribution test coverage, but runs Ruff
   and the distribution build once in the `quality` job. The five macOS Python
-  versions run independently on one macOS 15 Intel runner to reduce runner queue
-  demand. This job does not cover Apple Silicon. A failure or timeout in one
-  version does not skip the others and still fails
+  versions run independently on one `macos-15-intel` runner to avoid the
+  macOS ARM runner capacity issue and reduce queue demand;
+  a failure or timeout in one version does not skip the others and still fails
   CI. Each macOS version has a three-minute execution timeout and the whole job
   has a 20-minute limit; GitHub's runner queue is separate and can still delay a
   job before it starts. Pip and Gradle caches reduce repeat setup/build work;
