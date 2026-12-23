@@ -47,4 +47,6 @@ On Windows PowerShell use `.\gradlew.bat` in place of `./gradlew`. Gradle record
 the sample's output in `android/build/test-results/testDebugUnitTest/`.
 
 CI runs the same files in the Python and npm matrices and the Android unit-test
-suite. See the [generated API reference](API_REFERENCE.md) for related methods.
+suite. The Android release-AAR consumer also compiles and runs the Kotlin
+example against the built library. See the
+[generated API reference](API_REFERENCE.md) for related methods.
