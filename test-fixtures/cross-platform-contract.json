@@ -65,6 +65,16 @@
       "name": "unknown code page falls back to Windows-1252",
       "input": "{\\rtf1\\ansi\\ansicpg999999 \\'82}",
       "expected": "‚\n"
+    },
+    {
+      "name": "escaped braces and nested hidden destination",
+      "input": "{\\rtf1\\ansi A \\{visible\\} {\\*\\generator {\\b secret}} Z}",
+      "expected": "A \\{visible\\}  Z\n"
+    },
+    {
+      "name": "Unicode control with fallback and code-page escape",
+      "input": "{\\rtf1\\ansi\\uc1 caf\\u233? \\'e9}",
+      "expected": "café é\n"
     }
   ],
   "sharedCapabilities": [

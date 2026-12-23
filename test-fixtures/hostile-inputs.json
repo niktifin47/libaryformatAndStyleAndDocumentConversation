@@ -1,6 +1,8 @@
 {
   "maxZipCompressionRatio": 900,
   "compressionPayloadRepeat": 500000,
+  "zipRatioBoundaryPayloadSize": 117900,
+  "zipRatioBoundaryCompressedBytes": 131,
   "maxXmlNestingDepth": 256,
   "xmlNestingDepth": 257,
   "maxHtmlNestingDepth": 512,
