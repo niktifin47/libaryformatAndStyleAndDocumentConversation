@@ -91,16 +91,19 @@ test("pathological whitespace does not cause quadratic parsing", () => {
 
 test("unclosed TeX arguments and deeply nested HTML do not cause quadratic parsing", () => {
   for (const source of ["\\a[".repeat(100_000), "\\section{".repeat(100_000), "\\begin[".repeat(100_000)]) {
-    const started = performance.now();
+    const started = process.cpuUsage();
     parseTex(source);
-    assert.ok(performance.now() - started < 2000, `TeX parsing took ${performance.now() - started} ms`);
+    const elapsed = process.cpuUsage(started);
+    const milliseconds = (elapsed.user + elapsed.system) / 1000;
+    assert.ok(milliseconds < 2000, `TeX parsing used ${milliseconds} ms CPU time`);
   }
 
-  const started = performance.now();
+  const started = process.cpuUsage();
   assert.throws(
     () => parseHtml("<div>".repeat(100_000) + "</b>".repeat(100_000)),
     (error) => error instanceof DocumentParseError && /nesting is deeper than 512 levels/.test(error.message),
   );
-  assert.ok(performance.now() - started < 2000);
+  const elapsed = process.cpuUsage(started);
+  assert.ok((elapsed.user + elapsed.system) / 1000 < 2000);
   assert.equal(parseHtml("<div>".repeat(500) + "text" + "</div>".repeat(500)).blocks.length, 1);
 });
