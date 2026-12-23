@@ -155,6 +155,47 @@ test("RTF paragraph and unknown-codepage behavior matches Python", async () => {
   }
 });
 
+interface ExtractionFidelity {
+  readonly docxEntries: Record<string, string | readonly string[]>;
+  readonly docxMarkdown: { readonly npmAndAndroid: string };
+  readonly odtEntries: Record<string, string>;
+  readonly odtMarkdown: string;
+  readonly rtfInput: string;
+  readonly rtfMarkdown: string;
+  readonly pdfLines: readonly string[];
+  readonly pdfWords: readonly string[];
+}
+
+test("shared extraction fidelity fixtures", async (t) => {
+  const fixture = JSON.parse(await readFile(
+    new URL("../../test-fixtures/extraction-fidelity.json", import.meta.url), "utf8",
+  )) as ExtractionFidelity;
+
+  await t.test("DOCX lists, table order, body scope, revisions, and links", async () => {
+    const source = zip(Object.fromEntries(
+      Object.entries(fixture.docxEntries).map(([name, text]) => [
+        name, typeof text === "string" ? text : text.join("\n"),
+      ]),
+    ));
+    assert.equal(await formatContent(source, ".docx", ".md"), fixture.docxMarkdown.npmAndAndroid);
+    const html = await formatContent(source, ".docx", ".html");
+    assert.match(html, /<p>Visible link label<\/p>/);
+    assert.ok(!html.includes("https://example.invalid/destination"));
+  });
+  await t.test("ODT whitespace and paragraph order", async () => {
+    assert.equal(await formatContent(zip(fixture.odtEntries), ".odt", ".md"), fixture.odtMarkdown);
+  });
+  await t.test("RTF Unicode and group-scoped fallback lengths", async () => {
+    assert.equal(
+      await formatContent(encode(fixture.rtfInput), ".rtf", ".md"), fixture.rtfMarkdown,
+    );
+  });
+  await t.test("PDF column text follows stream order in the sample", async () => {
+    const markdown = await formatContent(encode(fixture.pdfLines.join("\n")), ".pdf", ".md");
+    assert.deepEqual(markdown.trim().split(/\s+/), fixture.pdfWords);
+  });
+});
+
 // --- DOCX ---
 
 test("DOCX output round-trips headings, lists, and styles", async () => {

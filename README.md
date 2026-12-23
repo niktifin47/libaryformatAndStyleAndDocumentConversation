@@ -141,20 +141,44 @@ Rows marked `†` are unsupported as input on Android.
 | `.rst`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
 | `.tex`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
 | `.rtf`† | Text only | Text only | Text only | Text only | Text only |
-| `.odt`† | Text only | Text only | Text only | Text only | Text only |
+| `.odt`† | Text + headings | Text + headings | Text + headings | Text + headings | Text + headings |
 | `.docx` | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists | Text + headings/lists |
 | `.pdf` | Text layer only | Text layer only | Text layer only | Text layer only | Text layer only |
 
 Markdown/CV outputs represent recognized structure with Markdown syntax. HTML
 output uses escaped text and semantic elements; DOCX/PDF output rebuilds
-paragraphs, headings, lists, and selected colors. DOCX table cells are emitted
-as separate paragraphs and images are omitted. PDF input has no OCR, and PDF
-output depends on the selected font's glyph coverage; unsupported glyphs may be
+paragraphs, headings, lists, and selected colors. DOCX images are omitted.
+PDF input has no OCR, and PDF output depends on the selected font's glyph
+coverage; unsupported glyphs may be
 replaced with placeholders. On Android, supported characters neighboring an
 unsupported glyph, combining mark, control, or emoji/ZWJ sequence are retained;
 only the renderer's unsupported characters or documented fallback are
 affected. Android supports only `.md`, `.cv`, `.txt`, `.docx`, and `.pdf` as
 inputs.
+
+#### Verified extraction boundaries
+
+The [synthetic extraction fixtures](test-fixtures/extraction-fidelity.json)
+contain no third-party documents and can be redistributed with this repository
+under its license. They verify the following cases through conversion to
+Markdown (and to HTML for DOCX links):
+
+| Input and case | Observed extraction |
+| --- | --- |
+| DOCX nested lists and numbering | Items stay in document order without nesting. In the mixed numbered/bulleted sample, the numbered run starts again after the bullet. An intervening body paragraph also starts a new run, even when the numbering ID is reused. A new numbering ID with an explicit start override uses that start. |
+| DOCX tables | Nonempty cell paragraphs are emitted in row and cell order; empty cells leave no placeholder. Python skips nested-table cells but keeps the surrounding outer-cell paragraphs. npm and Android extract nested-cell paragraphs in document order. No platform preserves the table layout. |
+| DOCX headers, footers, and footnotes | Body text is retained; the sampled header, footer, footnote body, and footnote marker are omitted. |
+| DOCX tracked changes | All three omit deleted text. Python also omits inline tracked insertions in the sample; npm and Android retain them. This is not a full revision-history or accept/reject operation. |
+| DOCX hyperlinks | The label is retained as plain text in Markdown and HTML. The relationship destination is omitted; the conversion does not recreate the link. |
+| ODT whitespace | Python and npm keep internal repeated spaces, tabs, and line breaks in paragraph order; an empty paragraph does not add a placeholder. |
+| RTF Unicode | Python and npm decode the sampled `\u` escapes with group-scoped `\uc0`, `\uc1`, and `\uc2` fallback lengths, suppressing the fallback characters and restoring the outer setting on group exit. |
+| PDF columns | Two pages have identical visual columns but different content stream orders. Extracted word order follows the stream in the sample, not a reconstruction of column reading order. Spacing and reading order are not guaranteed. |
+
+These are observed behaviors, not layout or compatibility guarantees for other
+document structures. Aligning the Python nested-table or tracked-insertion
+behavior, continuing list numbering across interruptions, or reconstructing
+PDF reading order would change existing output and should be considered
+separately rather than silently introduced.
 
 When converting non-Markdown input to Markdown, punctuation that could be interpreted as markup is backslash-escaped in text blocks. Markdown and CV input retain their existing markup.
 

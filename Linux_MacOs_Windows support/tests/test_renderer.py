@@ -9,6 +9,7 @@ import textwrap
 import time
 from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 
@@ -165,6 +166,39 @@ def test_rtf_cases_match_cross_platform_contract():
         assert format_content(case["input"].encode("ascii"), ".rtf", ".md") == case["expected"], (
             case["name"]
         )
+
+
+@pytest.fixture(scope="module")
+def extraction_fidelity():
+    path = Path(__file__).resolve().parents[2] / "test-fixtures" / "extraction-fidelity.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("input_format", ["docx", "odt", "rtf", "pdf"])
+def test_extraction_fidelity(input_format, extraction_fidelity):
+    fixture = extraction_fidelity
+    expected = fixture.get(f"{input_format}Markdown")
+    if input_format in {"docx", "odt"}:
+        archive = BytesIO()
+        with ZipFile(archive, "w") as output:
+            for name, value in fixture[f"{input_format}Entries"].items():
+                output.writestr(name, "\n".join(value) if isinstance(value, list) else value)
+        source = archive.getvalue()
+    elif input_format == "rtf":
+        source = fixture["rtfInput"].encode("ascii")
+    else:
+        source = "\n".join(fixture["pdfLines"]).encode("ascii")
+
+    markdown = format_content(source, f".{input_format}", ".md")
+    if input_format == "docx":
+        assert markdown == expected["python"]
+        html = format_content(source, ".docx", ".html")
+        assert "<p>Visible link label</p>" in html
+        assert "https://example.invalid/destination" not in html
+    elif input_format == "pdf":
+        assert markdown.split() == fixture["pdfWords"]
+    else:
+        assert markdown == expected
 
 
 def test_public_errors_have_shared_base_and_preserve_builtin_compatibility():
