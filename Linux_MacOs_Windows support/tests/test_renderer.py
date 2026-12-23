@@ -310,6 +310,54 @@ def test_odt_whitespace_expansion_is_bounded_and_preserves_tabs():
     assert rendered == f"before{' ' * 1000}after\tlast\n"
 
 
+def test_odt_nested_whitespace_with_archive_resource_limits():
+    from zipfile import ZipFile
+
+    from odf.opendocument import OpenDocumentText
+    from odf.text import LineBreak, P, S, Span, Tab
+
+    document = OpenDocumentText()
+    paragraph = P()
+    paragraph.addText("a")
+    span = Span()
+    span.addText("b")
+    paragraph.addElement(span)
+    paragraph.addElement(S(c=3))
+    paragraph.addText("c")
+    paragraph.addElement(Tab())
+    paragraph.addText("d")
+    paragraph.addElement(LineBreak())
+    paragraph.addText("e")
+    document.text.addElement(paragraph)
+    stream = BytesIO()
+    document.save(stream)
+    data = stream.getvalue()
+    with ZipFile(BytesIO(data)) as archive:
+        entries = archive.infolist()
+        part_size = max(
+            entry.file_size for entry in entries if entry.filename.endswith((".xml", ".rels"))
+        )
+        total_size = sum(entry.file_size for entry in entries)
+
+    assert format_content(
+        data,
+        ".odt",
+        ".md",
+        resource_limits=ResourceLimits(
+            max_decompressed_bytes=part_size, max_total_decompressed_bytes=total_size
+        ),
+    ) == "ab   c\td\ne\n"
+    with pytest.raises(ResourceLimitError, match="max_decompressed_bytes"):
+        format_content(
+            data, ".odt", ".md", resource_limits=ResourceLimits(max_decompressed_bytes=part_size - 1)
+        )
+    with pytest.raises(ResourceLimitError, match="max_total_decompressed_bytes"):
+        format_content(
+            data, ".odt", ".md",
+            resource_limits=ResourceLimits(max_total_decompressed_bytes=total_size - 1),
+        )
+
+
 def test_malformed_odt_content_xml_is_reported_with_format_context():
     from zipfile import ZipFile
 
@@ -380,6 +428,11 @@ def test_rtf_input_decodes_hex_escapes_in_group_using_declared_codepage():
     source = b"{\\rtf1\\ansi\\ansicpg1251 {\\b " + hex_bytes + b"}\\par}"
 
     assert format_content(source, ".rtf", ".md") == f"{text}\n"
+
+
+def test_rtf_nested_codepage_transition_current_python_behavior():
+    source = br"{\rtf1\ansi\ansicpg1252 \'e9 {\ansicpg1251 \'cf} \'e9}"
+    assert format_content(source, ".rtf", ".md") == "\u00e9 \u041f \u0439\n"
 
 
 def test_hidden_unicode_is_reported_and_only_removed_when_requested(tmp_path: Path):
@@ -573,6 +626,168 @@ def test_resource_limits_cap_decompressed_xml_parts(
         )
 
 
+@pytest.mark.parametrize("part_name", ["word/styles.xml", "word/numbering.xml"])
+def test_docx_parts_independently_honor_decompressed_byte_boundary(part_name: str):
+    from zipfile import ZIP_STORED, ZipFile
+
+    source = format_content("text", ".md", ".docx")
+    rewritten = BytesIO()
+    with ZipFile(BytesIO(source)) as archive, ZipFile(rewritten, "w") as output:
+        parts = {info.filename: archive.read(info) for info in archive.infolist()}
+        size = max(len(contents) for contents in parts.values()) + 8
+        parts[part_name] += b" " * (size - len(parts[part_name]))
+        for name, contents in parts.items():
+            output.writestr(name, contents, compress_type=ZIP_STORED)
+
+    for limit in (size + 1, size):
+        assert format_content(
+            rewritten.getvalue(),
+            ".docx",
+            ".md",
+            resource_limits=ResourceLimits(max_decompressed_bytes=limit),
+        ) == "text\n"
+    with pytest.raises(ResourceLimitError, match=rf"{part_name}.*max_decompressed_bytes"):
+        format_content(
+            rewritten.getvalue(),
+            ".docx",
+            ".md",
+            resource_limits=ResourceLimits(max_decompressed_bytes=size - 1),
+        )
+
+
+@pytest.mark.parametrize(
+    ("suffix", "part"),
+    [
+        (".docx", "word/document.xml"),
+        (".docx", "word/styles.xml"),
+        (".docx", "word/numbering.xml"),
+        (".odt", "content.xml"),
+    ],
+)
+@pytest.mark.parametrize("broken_xml", [b"<broken", b"<root><child>"])
+def test_malformed_and_truncated_package_xml_reports_format_error(
+    suffix: str, part: str, broken_xml: bytes
+):
+    from zipfile import ZipFile
+
+    if suffix == ".docx":
+        source = BytesIO(format_content("text", ".md", ".docx"))
+    else:
+        from odf.opendocument import OpenDocumentText
+
+        source = BytesIO()
+        OpenDocumentText().save(source)
+
+    malformed = BytesIO()
+    with ZipFile(source) as original, ZipFile(malformed, "w") as rewritten:
+        assert part in original.namelist()
+        for info in original.infolist():
+            contents = broken_xml if info.filename == part else original.read(info)
+            rewritten.writestr(info, contents)
+    with pytest.raises(DocumentParseError, match=f"Could not read {suffix[1:].upper()} document"):
+        format_content(malformed.getvalue(), suffix, ".md")
+
+
+@pytest.mark.parametrize("suffix", [".docx", ".odt"])
+def test_duplicate_document_entries_currently_use_last_entry(suffix: str):
+    from zipfile import ZipFile
+
+    if suffix == ".docx":
+        stream = BytesIO(format_content("first", ".md", ".docx"))
+        part = "word/document.xml"
+    else:
+        from odf.opendocument import OpenDocumentText
+        from odf.text import P
+
+        document = OpenDocumentText()
+        paragraph = P()
+        paragraph.addText("first")
+        document.text.addElement(paragraph)
+        stream = BytesIO()
+        document.save(stream)
+        part = "content.xml"
+
+    with ZipFile(stream, "a") as archive:
+        original = archive.read(part)
+        replacement = original.replace(b">first<", b">second<")
+        assert replacement != original
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr(part, replacement)
+
+    assert format_content(stream.getvalue(), suffix, ".md") == "second\n"
+
+
+@pytest.mark.parametrize("suffix", [".docx", ".odt"])
+def test_malformed_zip_directory_metadata_current_python_behavior(suffix: str):
+    from zipfile import ZipFile
+
+    if suffix == ".docx":
+        source = format_content("text", ".md", ".docx")
+    else:
+        from odf.opendocument import OpenDocumentText
+        from odf.text import P
+
+        document = OpenDocumentText()
+        paragraph = P()
+        paragraph.addText("text")
+        document.text.addElement(paragraph)
+        stream = BytesIO()
+        document.save(stream)
+        source = stream.getvalue()
+
+    end = source.rfind(b"PK\x05\x06")
+    assert end >= 0
+    directory = end - int.from_bytes(source[end + 12 : end + 16], "little")
+    assert source[directory : directory + 4] == b"PK\x01\x02"
+
+    disk_count = bytearray(source)
+    disk_count[end + 8 : end + 10] = b"\0\0"
+    assert format_content(bytes(disk_count), suffix, ".md") == "text\n"
+
+    signature = bytearray(source)
+    signature[directory : directory + 4] = b"\0" * 4
+    with pytest.raises(DocumentParseError, match="central directory"):
+        format_content(bytes(signature), suffix, ".md")
+
+    offset = bytearray(source)
+    offset[end + 16 : end + 20] = (directory + 1).to_bytes(4, "little")
+    error_type = ValueError if suffix == ".docx" else DocumentParseError
+    with pytest.raises(error_type):
+        format_content(bytes(offset), suffix, ".md")
+
+    with pytest.raises(DocumentParseError):
+        format_content(source[:end], suffix, ".md")
+
+    part = "word/document.xml" if suffix == ".docx" else "content.xml"
+    with ZipFile(BytesIO(source)) as archive:
+        info = archive.getinfo(part)
+        local = info.header_offset
+        data_start = (
+            local + 30
+            + int.from_bytes(source[local + 26 : local + 28], "little")
+            + int.from_bytes(source[local + 28 : local + 30], "little")
+        )
+        removed = data_start + info.compress_size - 1
+    truncated = bytearray(source[:removed] + source[removed + 1 :])
+    cursor = directory - 1
+    new_end = end - 1
+    while cursor < new_end:
+        assert truncated[cursor : cursor + 4] == b"PK\x01\x02"
+        local_offset = int.from_bytes(truncated[cursor + 42 : cursor + 46], "little")
+        if local_offset > removed:
+            truncated[cursor + 42 : cursor + 46] = (local_offset - 1).to_bytes(4, "little")
+        cursor += (
+            46
+            + int.from_bytes(truncated[cursor + 28 : cursor + 30], "little")
+            + int.from_bytes(truncated[cursor + 30 : cursor + 32], "little")
+            + int.from_bytes(truncated[cursor + 32 : cursor + 34], "little")
+        )
+    assert cursor == new_end
+    truncated[new_end + 16 : new_end + 20] = (directory - 1).to_bytes(4, "little")
+    with pytest.raises(DocumentParseError):
+        format_content(bytes(truncated), suffix, ".md")
+
+
 @pytest.mark.parametrize("suffix", [".docx", ".odt"])
 def test_xml_nesting_limit_applies_to_docx_and_odt(suffix: str):
     from zipfile import ZipFile
@@ -619,7 +834,8 @@ def test_xml_nesting_limit_applies_to_docx_and_odt(suffix: str):
                 output.writestr(info, contents)
         return rewritten.getvalue()
 
-    format_content(package_with_depth(limit - wrapper_depth), suffix, ".md")
+    for depth in (limit - 1, limit):
+        format_content(package_with_depth(depth - wrapper_depth), suffix, ".md")
     started = time.perf_counter()
     with pytest.raises(DocumentParseError, match=f"deeper than {limit} levels"):
         format_content(
@@ -627,6 +843,34 @@ def test_xml_nesting_limit_applies_to_docx_and_odt(suffix: str):
         )
     elapsed = time.perf_counter() - started
     assert elapsed < 1, f"{suffix} XML depth check took {elapsed:.3f}s"
+
+
+@pytest.mark.parametrize(
+    ("part", "closing"),
+    [("word/styles.xml", b"</w:styles>"), ("word/numbering.xml", b"</w:numbering>")],
+)
+def test_docx_auxiliary_xml_depth_boundaries(part: str, closing: bytes):
+    from zipfile import ZipFile
+
+    source = format_content("text", ".md", ".docx")
+    limit = int(_hostile_inputs()["maxXmlNestingDepth"])
+
+    def package_with_depth(depth: int) -> bytes:
+        nested = b"<w:x>" * (depth - 1) + b"</w:x>" * (depth - 1)
+        result = BytesIO()
+        with ZipFile(BytesIO(source)) as original, ZipFile(result, "w") as rewritten:
+            for entry in original.infolist():
+                contents = original.read(entry)
+                if entry.filename == part:
+                    assert closing in contents
+                    contents = contents.replace(closing, nested + closing)
+                rewritten.writestr(entry.filename, contents)
+        return result.getvalue()
+
+    for depth in (limit - 1, limit):
+        assert format_content(package_with_depth(depth), ".docx", ".md") == "text\n"
+    with pytest.raises(DocumentParseError, match=f"deeper than {limit} levels"):
+        format_content(package_with_depth(limit + 1), ".docx", ".md")
 
 
 def test_resource_limits_validate_with_shared_names_and_messages():
@@ -668,15 +912,69 @@ def test_zip_compression_ratio_is_rejected_from_shared_fixture():
     assert elapsed < 1, f"ZIP ratio check took {elapsed:.3f}s"
 
 
+@pytest.mark.parametrize("suffix", [".docx", ".odt"])
+def test_zip_compression_ratio_boundary(suffix: str):
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    if suffix == ".docx":
+        source = format_content("text", ".md", ".docx")
+    else:
+        from odf.opendocument import OpenDocumentText
+        from odf.text import P
+
+        document = OpenDocumentText()
+        paragraph = P()
+        paragraph.addText("text")
+        document.text.addElement(paragraph)
+        stream = BytesIO()
+        document.save(stream)
+        source = stream.getvalue()
+
+    corpus = _hostile_inputs()
+    exact_size = int(corpus["zipRatioBoundaryPayloadSize"])
+    compressed_size = int(corpus["zipRatioBoundaryCompressedBytes"])
+    ratio = int(corpus["maxZipCompressionRatio"])
+    assert exact_size == compressed_size * ratio
+    for payload_size in (exact_size - 1, exact_size, exact_size + 1):
+        stream = BytesIO()
+        with ZipFile(BytesIO(source)) as original, ZipFile(stream, "w") as archive:
+            for entry in original.infolist():
+                archive.writestr(entry, original.read(entry))
+            archive.writestr(
+                "custom/payload.bin", b"A" * payload_size,
+                compress_type=ZIP_DEFLATED, compresslevel=6,
+            )
+        with ZipFile(stream) as archive:
+            assert archive.getinfo("custom/payload.bin").compress_size == compressed_size
+        if payload_size <= exact_size:
+            assert format_content(stream.getvalue(), suffix, ".md") == "text\n"
+        else:
+            with pytest.raises(ResourceLimitError, match="maximum ZIP compression ratio"):
+                format_content(stream.getvalue(), suffix, ".md")
+
+
 def test_html_nesting_cap_matches_shared_cross_platform_fixture():
     corpus = _hostile_inputs()
     depth_limit = int(corpus["maxHtmlNestingDepth"])
     over_limit = int(corpus["htmlNestingDepth"])
 
-    assert format_content("<x>" * depth_limit + "ok" + "</x>" * depth_limit, ".html", ".md")
+    for depth in (depth_limit - 1, depth_limit):
+        assert format_content("<x>" * depth + "ok" + "</x>" * depth, ".html", ".md") == "ok\n"
     assert format_content("<br>" * over_limit + "ok", ".html", ".md")
     with pytest.raises(DocumentParseError, match=f"deeper than {depth_limit} levels"):
         format_content("<x>" * over_limit + "text" + "</x>" * over_limit, ".html", ".md")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("<div><span>one</div>tail", "one tail\n"),
+        ("<p>one<b>two</p>three</b>", "onetwo three\n"),
+        ("<div><script>hidden</div>tail", ""),
+    ],
+)
+def test_malformed_html_nesting_preserves_current_extraction(source: str, expected: str):
+    assert format_content(source, ".html", ".md") == expected
 
 
 def test_rtf_group_and_control_word_limits_use_shared_fixture():
@@ -746,12 +1044,13 @@ def test_total_decompressed_limit_counts_all_zip_entries(suffix: str):
     with ZipFile(BytesIO(expanded.getvalue())) as archive:
         total_size = sum(info.file_size for info in archive.infolist())
 
-    assert "text" in format_content(
-        expanded.getvalue(),
-        suffix,
-        ".md",
-        resource_limits=ResourceLimits(max_total_decompressed_bytes=total_size),
-    )
+    for limit in (total_size + 1, total_size):
+        assert "text" in format_content(
+            expanded.getvalue(),
+            suffix,
+            ".md",
+            resource_limits=ResourceLimits(max_total_decompressed_bytes=limit),
+        )
     with pytest.raises(ResourceLimitError, match="max_total_decompressed_bytes"):
         format_content(
             expanded.getvalue(),
@@ -788,9 +1087,10 @@ def test_zip_entry_count_and_central_directory_limits_apply(suffix: str):
                 archive.writestr(f"custom/{index}.bin", b"")
         return result.getvalue()
 
-    assert "bounded" in format_content(
-        archive_with_entry_count(10_000), suffix, ".md"
-    )
+    for count in (9_999, 10_000):
+        assert "bounded" in format_content(
+            archive_with_entry_count(count), suffix, ".md"
+        )
     oversized_count = bytearray(archive_with_entry_count(10_001))
     with pytest.raises(ResourceLimitError, match="maximum entry count"):
         format_content(bytes(oversized_count), suffix, ".md")
@@ -808,25 +1108,31 @@ def test_zip_entry_count_and_central_directory_limits_apply(suffix: str):
         format_content(bytes(oversized_directory), suffix, ".md")
 
 
-def test_zip_central_directory_accepts_exact_size_limit():
+def test_zip_central_directory_size_boundaries():
     from zipfile import ZipFile, ZipInfo
 
     source = format_content("bounded", ".md", ".docx")
-    result = BytesIO()
-    remaining = 16 * 1024 * 1024 - int.from_bytes(source[-10:-6], "little")
-    with ZipFile(BytesIO(source)) as original, ZipFile(result, "w") as archive:
-        for info in original.infolist():
-            archive.writestr(info, original.read(info.filename))
-        for index in range((remaining + 65_535) // 65_536):
-            info = ZipInfo(f"custom/{index:04}.bin")
-            record_size = min(65_536, remaining)
-            info.comment = b"x" * (record_size - 46 - len(info.filename))
-            archive.writestr(info, b"")
-            remaining -= record_size
+    limit = 16 * 1024 * 1024
+    for size in (limit - 1, limit, limit + 1):
+        result = BytesIO()
+        remaining = size - int.from_bytes(source[-10:-6], "little")
+        with ZipFile(BytesIO(source)) as original, ZipFile(result, "w") as archive:
+            for info in original.infolist():
+                archive.writestr(info, original.read(info.filename))
+            for index in range((remaining + 65_535) // 65_536):
+                info = ZipInfo(f"custom/{index:04}.bin")
+                record_size = min(65_536, remaining)
+                info.comment = b"x" * (record_size - 46 - len(info.filename))
+                archive.writestr(info, b"")
+                remaining -= record_size
 
-    data = result.getvalue()
-    assert int.from_bytes(data[-10:-6], "little") == 16 * 1024 * 1024
-    assert format_content(data, ".docx", ".md") == "bounded\n"
+        data = result.getvalue()
+        assert int.from_bytes(data[-10:-6], "little") == size
+        if size <= limit:
+            assert format_content(data, ".docx", ".md") == "bounded\n"
+        else:
+            with pytest.raises(ResourceLimitError, match="central directory exceeds maximum size"):
+                format_content(data, ".docx", ".md")
 
 
 def test_resource_limits_reject_pdf_page_count():

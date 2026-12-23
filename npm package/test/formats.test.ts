@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { unzipSync, strFromU8 } from "fflate";
+import { unzipSync, strFromU8, zipSync } from "fflate";
+import type { Zippable } from "fflate";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { SaxesParser } from "saxes";
 
@@ -41,6 +42,8 @@ const paragraph = (inner: string, properties = ""): string =>
 interface HostileInputs {
   readonly maxZipCompressionRatio: number;
   readonly compressionPayloadRepeat: number;
+  readonly zipRatioBoundaryPayloadSize: number;
+  readonly zipRatioBoundaryCompressedBytes: number;
   readonly maxXmlNestingDepth: number;
   readonly xmlNestingDepth: number;
   readonly maxHtmlNestingDepth: number;
@@ -519,6 +522,88 @@ test("malformed DOCX files have concise format errors", async () => {
   );
 });
 
+test("malformed and truncated package XML reports format errors", async () => {
+  const document = strFromU8(unzipSync(docx(paragraph(run("text"))))["word/document.xml"]!);
+  for (const broken of ["<broken", "<root><child>"]) {
+    for (const part of ["word/document.xml", "word/styles.xml", "word/numbering.xml"]) {
+      const entries: Record<string, string> = { "word/document.xml": document, [part]: broken };
+      await assert.rejects(
+        formatContent(zip(entries), ".docx", ".md"),
+        (error) => error instanceof DocumentParseError && /Could not read DOCX document/.test(error.message),
+      );
+    }
+    await assert.rejects(
+      formatContent(zip({ "content.xml": broken }), ".odt", ".md"),
+      (error) => error instanceof DocumentParseError && /Could not read ODT document/.test(error.message),
+    );
+  }
+});
+
+test("truncated compressed document entries report format errors", async () => {
+  for (const [suffix, part, source] of [
+    [".docx", "word/document.xml", docx(paragraph(run("text")))],
+    [".odt", "content.xml", odt("<text:p>text</text:p>")],
+  ] as const) {
+    assert.equal(await formatContent(source, suffix, ".md"), "text\n");
+    const original = new DataView(source.buffer, source.byteOffset, source.byteLength);
+    const end = source.length - 22;
+    const directory = original.getUint32(end + 16, true);
+    let cursor = directory;
+    let removed = -1;
+    while (cursor < end) {
+      assert.equal(original.getUint32(cursor, true), 0x02014b50);
+      const nameLength = original.getUint16(cursor + 28, true);
+      const extraLength = original.getUint16(cursor + 30, true);
+      const commentLength = original.getUint16(cursor + 32, true);
+      const name = new TextDecoder().decode(source.subarray(cursor + 46, cursor + 46 + nameLength));
+      if (name === part) {
+        const local = original.getUint32(cursor + 42, true);
+        const start = local + 30 + original.getUint16(local + 26, true) + original.getUint16(local + 28, true);
+        removed = start + original.getUint32(cursor + 20, true) - 1;
+      }
+      cursor += 46 + nameLength + extraLength + commentLength;
+    }
+    assert.ok(removed >= 0);
+    const truncated = new Uint8Array(source.length - 1);
+    truncated.set(source.subarray(0, removed));
+    truncated.set(source.subarray(removed + 1), removed);
+    const modified = new DataView(truncated.buffer);
+    cursor = directory - 1;
+    while (cursor < end - 1) {
+      const local = modified.getUint32(cursor + 42, true);
+      if (local > removed) modified.setUint32(cursor + 42, local - 1, true);
+      cursor += 46 + modified.getUint16(cursor + 28, true) +
+        modified.getUint16(cursor + 30, true) + modified.getUint16(cursor + 32, true);
+    }
+    assert.equal(cursor, end - 1);
+    modified.setUint32(end - 1 + 16, directory - 1, true);
+    await assert.rejects(formatContent(truncated, suffix, ".md"), DocumentParseError);
+  }
+});
+
+test("duplicate document entries currently use the last entry", async () => {
+  for (const [suffix, part, firstPackage, secondPackage] of [
+    [".docx", "word/document.xml", docx(paragraph(run("first"))), docx(paragraph(run("second")))],
+    [".odt", "content.xml", odt("<text:p>first</text:p>"), odt("<text:p>second</text:p>")],
+  ] as const) {
+    const first = strFromU8(unzipSync(firstPackage)[part]!);
+    const second = strFromU8(unzipSync(secondPackage)[part]!);
+    const aliasName = part.slice(0, -1) + "2";
+    const bytes = zip({ [aliasName]: first, [part]: second });
+    const alias = encode(aliasName);
+    const name = encode(part);
+    let replacements = 0;
+    for (let offset = 0; offset <= bytes.length - alias.length; offset++) {
+      if (alias.every((value, index) => bytes[offset + index] === value)) {
+        bytes.set(name, offset);
+        replacements++;
+      }
+    }
+    assert.equal(replacements, 2);
+    assert.equal(await formatContent(bytes, suffix, ".md"), "second\n");
+  }
+});
+
 test("deeply nested XML is rejected quickly instead of parsing in quadratic time", async () => {
   const corpus = await hostileInputs();
   const depth = corpus.xmlNestingDepth;
@@ -538,6 +623,39 @@ test("deeply nested XML is rejected quickly instead of parsing in quadratic time
   }
   const allowed = docx("<w:p>".repeat(200) + run("deep") + "</w:p>".repeat(200));
   assert.equal(await formatContent(allowed, ".docx", ".md"), "deep\n");
+});
+
+test("package XML parts honor exact nesting boundaries", async () => {
+  const limit = (await hostileInputs()).maxXmlNestingDepth;
+  const body = paragraph(run("text"));
+  const document = strFromU8(unzipSync(docx(body))["word/document.xml"]!);
+  for (const [suffix, packageWithDepth] of [
+    [".docx document", (depth: number) =>
+      docx(paragraph("<w:customXml>".repeat(depth - 5) + run("text") + "</w:customXml>".repeat(depth - 5)))],
+    [".docx styles", (depth: number) => zip({
+      "word/document.xml": document,
+      "word/styles.xml": `<w:styles xmlns:w="${WORD_NS}">` +
+        "<w:x>".repeat(depth - 1) + "</w:x>".repeat(depth - 1) + "</w:styles>",
+    })],
+    [".docx numbering", (depth: number) => zip({
+      "word/document.xml": document,
+      "word/numbering.xml": `<w:numbering xmlns:w="${WORD_NS}">` +
+        "<w:x>".repeat(depth - 1) + "</w:x>".repeat(depth - 1) + "</w:numbering>",
+    })],
+    [".odt content", (depth: number) =>
+      odt("<text:p>" + "<text:span>".repeat(depth - 4) + "text" +
+        "</text:span>".repeat(depth - 4) + "</text:p>")],
+  ] as const) {
+    const format = suffix.startsWith(".docx") ? ".docx" : ".odt";
+    for (const depth of [limit - 1, limit]) {
+      assert.equal(await formatContent(packageWithDepth(depth), format, ".md"), "text\n", suffix);
+    }
+    await assert.rejects(
+      formatContent(packageWithDepth(limit + 1), format, ".md"),
+      (error) => error instanceof DocumentParseError && error.message.includes(`deeper than ${limit} levels`),
+      suffix,
+    );
+  }
 });
 
 test("ZIP compression ratios are bounded using the shared hostile-input corpus", async () => {
@@ -562,15 +680,39 @@ test("ZIP compression ratios are bounded using the shared hostile-input corpus",
   assert.ok(time < 1000, `ZIP ratio check took ${time} ms`);
 });
 
+test("ZIP compression ratio accepts below and at the limit and rejects one byte above", async () => {
+  const corpus = await hostileInputs();
+  const size = corpus.zipRatioBoundaryPayloadSize;
+  assert.equal(size, corpus.maxZipCompressionRatio * corpus.zipRatioBoundaryCompressedBytes);
+  for (const [suffix, base] of [
+    [".docx", docx(paragraph(run("text")))],
+    [".odt", odt("<text:p>text</text:p>")],
+  ] as const) {
+    for (const payloadSize of [size - 1, size, size + 1]) {
+      const bytes = zipSync({
+        "custom/payload.bin": encode("A".repeat(payloadSize)),
+        ...unzipSync(base),
+      }, { level: 9 });
+      assert.equal(new DataView(bytes.buffer).getUint32(18, true), corpus.zipRatioBoundaryCompressedBytes);
+      if (payloadSize <= size) {
+        assert.equal(await formatContent(bytes, suffix, ".md"), "text\n");
+      } else {
+        await assert.rejects(formatContent(bytes, suffix, ".md"), ResourceLimitError);
+      }
+    }
+  }
+});
+
 test("HTML nesting is capped and valid boundary-depth input remains accepted", async () => {
   const corpus = await hostileInputs();
   const allowedDepth = corpus.maxHtmlNestingDepth;
   const rejectedDepth = corpus.htmlNestingDepth;
-  assert.equal(
-    (await formatContent("<x>".repeat(allowedDepth) + "ok" + "</x>".repeat(allowedDepth), ".html", ".md"))
-      .trim(),
-    "ok",
-  );
+  for (const depth of [allowedDepth - 1, allowedDepth]) {
+    assert.equal(
+      await formatContent("<x>".repeat(depth) + "ok" + "</x>".repeat(depth), ".html", ".md"),
+      "ok\n",
+    );
+  }
   const time = await elapsed(() =>
     assert.rejects(
       formatContent(
@@ -584,6 +726,16 @@ test("HTML nesting is capped and valid boundary-depth input remains accepted", a
     ),
   );
   assert.ok(time < 1000, `HTML depth check took ${time} ms`);
+});
+
+test("malformed HTML nesting preserves current extraction", async () => {
+  for (const [source, expected] of [
+    ["<div><span>one</div>tail", "one tail\n"],
+    ["<p>one<b>two</p>three</b>", "onetwo three\n"],
+    ["<div><script>hidden</div>tail", ""],
+  ] as const) {
+    assert.equal(await formatContent(source, ".html", ".md"), expected);
+  }
 });
 
 test("HTML and RTF readers handle deterministic fuzz inputs", async () => {
@@ -647,6 +799,40 @@ test("decompressed size limits apply per XML part read from archives", async () 
   );
 });
 
+test("DOCX styles and numbering independently honor the per-part byte boundary", async () => {
+  const document = paragraph(run("text"));
+  const parts = [
+    {
+      name: "word/styles.xml",
+      bytes: docx(document, `<!--${"s".repeat(300)}-->`),
+    },
+    {
+      name: "word/numbering.xml",
+      bytes: docx(document, undefined, `<w:numbering xmlns:w="${WORD_NS}"><!--${"n".repeat(300)}--></w:numbering>`),
+    },
+  ];
+
+  for (const { name, bytes } of parts) {
+    const entries = unzipSync(bytes);
+    const size = entries[name]!.length;
+    assert.ok(entries["word/document.xml"]!.length < size);
+    for (const limit of [size + 1, size]) {
+      assert.equal(await formatContent(bytes, ".docx", ".md", {
+        resourceLimits: { maxDecompressedBytes: limit },
+      }), "text\n");
+    }
+    await assert.rejects(
+      formatContent(bytes, ".docx", ".md", {
+        resourceLimits: { maxDecompressedBytes: size - 1 },
+      }),
+      (error) =>
+        error instanceof ResourceLimitError &&
+        error.message.includes(name) &&
+        error.message.includes("maxDecompressedBytes"),
+    );
+  }
+});
+
 test("total decompressed size limit includes every DOCX and ODT archive entry", async () => {
   const withAttachment = (bytes: Uint8Array): Uint8Array => {
     const entries: Record<string, string> = {};
@@ -674,12 +860,14 @@ test("total decompressed size limit includes every DOCX and ODT archive entry", 
       (total, entry) => total + entry.length,
       0,
     );
-    assert.equal(
-      await formatContent(bytes, suffix, ".md", {
-        resourceLimits: { maxTotalDecompressedBytes: totalSize },
-      }),
-      expected,
-    );
+    for (const limit of [totalSize + 1, totalSize]) {
+      assert.equal(
+        await formatContent(bytes, suffix, ".md", {
+          resourceLimits: { maxTotalDecompressedBytes: limit },
+        }),
+        expected,
+      );
+    }
     await assert.rejects(
       formatContent(bytes, suffix, ".md", {
         resourceLimits: { maxTotalDecompressedBytes: totalSize - 1 },
@@ -708,10 +896,12 @@ test("ZIP entry count and central-directory limits apply to DOCX and ODT", async
       return zip(entries);
     };
 
-    assert.equal(
-      await formatContent(archiveWithEntryCount(10_000), suffix, ".md"),
-      "bounded\n",
-    );
+    for (const count of [9_999, 10_000]) {
+      assert.equal(
+        await formatContent(archiveWithEntryCount(count), suffix, ".md"),
+        "bounded\n",
+      );
+    }
     const oversizedCount = archiveWithEntryCount(10_001);
     await assert.rejects(
       formatContent(oversizedCount, suffix, ".md"),
@@ -736,6 +926,29 @@ test("ZIP entry count and central-directory limits apply to DOCX and ODT", async
         error instanceof ResourceLimitError &&
         /central directory exceeds maximum size/.test(error.message),
     );
+  }
+});
+
+test("ZIP central-directory size accepts below and at the limit and rejects one byte above", async () => {
+  const limit = 16 * 1024 * 1024;
+  const document = unzipSync(docx(paragraph(run("bounded"))))["word/document.xml"]!;
+  for (const size of [limit - 1, limit, limit + 1]) {
+    const entries: Zippable = { "word/document.xml": document };
+    let remaining = size - 46 - "word/document.xml".length;
+    for (let index = 0; remaining > 0; index++) {
+      const name = `custom/${index.toString().padStart(4, "0")}.bin`;
+      const recordSize = Math.min(65_536, remaining);
+      assert.ok(recordSize >= 46 + name.length);
+      entries[name] = [new Uint8Array(), { comment: "x".repeat(recordSize - 46 - name.length) }];
+      remaining -= recordSize;
+    }
+    const bytes = zipSync(entries);
+    assert.equal(new DataView(bytes.buffer).getUint32(bytes.length - 10, true), size);
+    if (size <= limit) {
+      assert.equal(await formatContent(bytes, ".docx", ".md"), "bounded\n");
+    } else {
+      await assert.rejects(formatContent(bytes, ".docx", ".md"), ResourceLimitError);
+    }
   }
 });
 
@@ -772,6 +985,33 @@ test("ODT input ignores non-text bodies and bounds space expansion", async () =>
   assert.equal(readOdt(odt("<text:p>Cell</text:p>", "office:spreadsheet")).blocks.length, 0);
   const [bomb] = readOdt(odt('<text:p>x<text:s text:c="999999999"/>y</text:p>')).blocks;
   assert.ok((bomb?.text.length ?? Infinity) <= 1002);
+});
+
+test("ODT nested whitespace is preserved with archive resource limits", async () => {
+  const bytes = odt(
+    '<text:p>a<text:span>b</text:span><text:s text:c="3"/>c<text:tab/>d<text:line-break/>e</text:p>',
+  );
+  const entries = unzipSync(bytes);
+  const partSize = entries["content.xml"]!.length;
+  const totalSize = Object.values(entries).reduce((total, entry) => total + entry.length, 0);
+  assert.equal(
+    await formatContent(bytes, ".odt", ".md", {
+      resourceLimits: { maxDecompressedBytes: partSize, maxTotalDecompressedBytes: totalSize },
+    }),
+    "ab   c\td\ne\n",
+  );
+  await assert.rejects(
+    formatContent(bytes, ".odt", ".md", {
+      resourceLimits: { maxDecompressedBytes: partSize - 1 },
+    }),
+    ResourceLimitError,
+  );
+  await assert.rejects(
+    formatContent(bytes, ".odt", ".md", {
+      resourceLimits: { maxTotalDecompressedBytes: totalSize - 1 },
+    }),
+    ResourceLimitError,
+  );
 });
 
 test("malformed ODT is reported with format context", async () => {
@@ -834,6 +1074,11 @@ test("RTF hex escapes use the declared code page, including inside groups", asyn
     await formatContent(encode(`{\\rtf1\\ansi\\ansicpg1251 {\\b ${hex}}\\par}`), ".rtf", ".md"),
     "Привет\n",
   );
+});
+
+test("RTF nested code-page transitions retain current npm behavior", async () => {
+  const source = String.raw`{\rtf1\ansi\ansicpg1252 \'e9 {\ansicpg1251 \'cf} \'e9}`;
+  assert.equal(await formatContent(encode(source), ".rtf", ".md"), "\u00e9 \u00cf \u00e9\n");
 });
 
 test("RTF input is tolerant of unknown code pages and unbalanced groups", async () => {
