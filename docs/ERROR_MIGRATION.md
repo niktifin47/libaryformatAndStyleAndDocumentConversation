@@ -44,6 +44,39 @@ branch on `instanceof`, not message text. `MissingDependencyError.packageName`
 identifies the optional dependency. Keep separate handling for native errors
 such as filesystem failures and `TypeError`.
 
+## Cross-platform contract audit
+
+The repository's error and resource-limit documentation matches the implemented
+cross-platform contracts as of the checked revision:
+
+- Python uses `snake_case` fields and raises `InvalidOptionError` for
+  non-positive or non-integer limits. npm uses `camelCase` fields and raises
+  `InvalidOptionError`; Android uses `camelCase` fields and raises
+  `InvalidOptionException`. Unset fields leave built-in safeguards active.
+- `maxInputBytes`/`max_input_bytes` are measured in bytes, with UTF-8 byte
+  size for string input. `maxTextChars`/`max_text_chars` count Unicode code
+  points. `maxPdfPages`/`max_pdf_pages` count PDF pages.
+- `maxDecompressedBytes`/`max_decompressed_bytes` applies independently to
+  each supported XML archive part. `maxTotalDecompressedBytes`/
+  `max_total_decompressed_bytes` applies to the sum of decompressed ZIP entries.
+  Android currently applies these archive limits to DOCX only.
+- Unsupported formats, invalid options, parse failures, and exceeded resource
+  limits retain their platform-specific categories documented above. Branch on
+  error types rather than diagnostic text. Native filesystem and argument
+  failures remain separate where the implementation exposes them.
+- PDF page and extracted-text limits are checked after the PDF library opens or
+  extracts the document; they do not bound initial parser memory or CPU.
+  ZIP entry-count, central-directory, compression-ratio, markup-depth, and
+  parser-specific safeguards are defense-in-depth, not parser sandboxes.
+
+Reproducible evidence is in Python's `test_renderer.py`, npm's
+`archive.test.ts`, `formats.test.ts`, and `renderer.test.ts`, and Android's
+`ApiFormatFixTest.kt`, `CrossPlatformContractTest.kt`, and
+`ObjectiveWContractTest.kt`. Those suites cover exact boundaries, malformed
+documents, and platform-specific failure categories. The audit found no
+documented behavior change to propose: retain the existing exceptions, option
+names, units, and PDF-stage limitations.
+
 ## Android (`com.niktifin47.apiformatfix`)
 
 | Condition | Current base | With Objective E |
