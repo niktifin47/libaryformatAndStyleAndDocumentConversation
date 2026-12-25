@@ -89,8 +89,8 @@ not streaming: input, parsed content, and output can occupy memory together,
 and allocators may retain memory between files. With hidden-character cleanup
 disabled, file-to-file conversion also inspects the input before converting
 it. `--max-input-bytes` limits input bytes, not total process memory or output
-size. See [performance measurements](PERFORMANCE.md) for reproducible probes
-and their limitations.
+size. Resource measurements are host-specific and are not performance
+guarantees.
 
 ## Machine-readable errors
 

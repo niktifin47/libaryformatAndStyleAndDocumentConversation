@@ -65,8 +65,6 @@ The `.cv` extension is treated as Markdown text, so headings and lists can be us
 `format_file` uses the paths supplied by the caller, including absolute paths outside the current working directory. Applications that accept paths from untrusted users should validate and constrain them to an allowed directory before calling the library.
 For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, and `--max-total-decompressed-bytes` options can reject oversized input or extraction. `max_decompressed_bytes` caps each DOCX/ODT XML package part, while `max_total_decompressed_bytes` caps the sum of all ZIP entries. ZIP archives with more than 10,000 entries, a central directory larger than 16 MiB, or a per-entry compression ratio above 900:1 are rejected. DOCX/ODT XML nesting is capped at 256 levels, HTML at 512 elements, and Python/npm RTF at 256 nested groups and 32-character control words. These are guardrails, not a parser sandbox; PDF page/text limits are checked after the PDF parser opens the file and do not bound its initial memory or CPU use. See [the security notes](docs/SECURITY.md) for a process-isolation example.
 
-Synthetic benchmark commands and cross-platform evidence boundaries are documented in [Performance and cross-platform benchmark evidence](docs/PERFORMANCE.md). Benchmark timing and memory observations are host-specific and are not general guarantees.
-
 ```python
 from api_format_fix import ResourceLimits, format_file
 
@@ -213,10 +211,6 @@ The `canRead`/`canWrite` flags match across the three APIs for their shared
 formats; optional dependency metadata is platform-specific and is not exposed
 by the Android capability model.
 
-For guidance on heading and list semantics, document language, print
-contrast, and tagged PDF limitations, see
-[Accessibility of generated documents](docs/ACCESSIBILITY.md).
-
 ## Kotlin and Android
 
 The `android` Gradle module provides a native Kotlin API for Android (minimum SDK 23). Android currently supports `.md`, `.cv`, `.txt`, `.docx`, and `.pdf` inputs, and `.md`, `.cv`, `.html`, `.docx`, and `.pdf` outputs. Unlike the Python package, Android does not support HTML, reStructuredText, TeX, RTF, or ODT input. Those formats are explicitly gated: attempts to read them fail with `UnsupportedFormatException`, and the Android capability API reports no read capability for them. Add the module to an Android project and call:
@@ -232,16 +226,10 @@ val pdf = ApiFormatFix.formatContent(
 ```
 
 Text input/output uses `formatText`; `formatContent` handles byte input and output, including DOCX and PDF. PDF support uses PDFBox Android.
-`formatFile(context, inputFile, outputFile)` infers formats from file extensions
-and replaces the destination only after conversion and temporary-file writing
-succeed. See [Android file handling](docs/ANDROID_INTEGRATION.md#file-conversion)
-for memory, path, and durability limitations.
 Android DOCX output rejects XML-forbidden controls and unpaired surrogates with
 `DocumentParseException`. Opt-in hidden-character cleanup runs first, preserves
 list starts/restarts, and does not silently sanitize characters outside its
 documented scope. See [the error contract](docs/ERROR_MIGRATION.md#android-comniktifin47apiformatfix).
-Android DOCX input also rejects incomplete parsed XML and inconsistent ZIP
-metadata rather than returning partial text.
 Android HTML still uses browser-default heading sizes: `headingSizePt` affects
 DOCX/PDF, not HTML. Changing that appearance (W03) is deferred.
 Positive finite `fontSizePt` and `headingSizePt` values are accepted without an
@@ -340,22 +328,12 @@ Built-in presets:
 
 Built-in color schemes include `navy`, `teal`, and 100 distinct generated palettes, `spectrum-001` through `spectrum-100`. In Python, `format_file` also accepts custom `Template` and `ColorScheme` objects. Use `font_family` in Python or `--font-family` in the CLI to choose among the supported font-family names. Twenty-one additional freely licensed font family names are provided: Alegreya, Atkinson Hyperlegible, Carlito, DejaVu Sans, Fira Sans, IBM Plex Sans, Inter, Lato, Liberation Sans, Merriweather, Montserrat, Noto Sans, Noto Serif, Nunito, Open Sans, PT Sans, Poppins, Roboto, Source Sans 3, Source Serif 4, and Ubuntu. Arial and Times New Roman remain available for compatibility. The library does not bundle font files; font availability depends on the target system. PDF output uses ReportLab's built-in Helvetica or Times family, so other selected font names do not embed or provide fonts for PDF output.
 
-#### International text and PDF fonts
+PDF output uses built-in fonts with limited Unicode coverage. Python's built-in ReportLab fonts replace missing CJK, Cyrillic, and emoji glyphs with black-square placeholders; these characters are not preserved. The npm package replaces characters outside Windows-1252 with `?` by default; its `pdfFonts` option can embed caller-provided TTF/OTF fonts and preserve supported Unicode characters. Android replaces characters its built-in PDF fonts cannot encode with `?` instead of failing conversion. RTL code points remain in logical order in text, HTML, and DOCX output; PDF output is limited by the selected font and does not apply complex-script shaping. See the [npm package documentation](npm%20package/README.md#presets-and-colors) for the npm option's details and limitations.
 
-| Output | Text fidelity | Visual fidelity |
-| --- | --- | --- |
-| Markdown (text) | Preserves Unicode code points in logical order in retained text, including combining marks, emoji joiners and variation selectors, mixed-direction text, and CJK. Markdown escaping and whitespace rules still apply. | Presentation depends on the viewer. |
-| HTML | Preserves the same logical text in escaped markup. | Browser fonts, fallback, bidirectional layout, and shaping determine the visual result. |
-| DOCX | Preserves the same logical text in supported document structures. | The word processor chooses available fonts and substitutions and controls layout and shaping. |
-| PDF | Extractable text depends on the font's glyph coverage and PDF text mapping. Visual order and extraction order may differ. | No guaranteed complex-script shaping, bidirectional layout, emoji presentation, or automatic fallback with embedded fonts. |
-
-With built-in PDF fonts, Python can emit black-square placeholders for CJK,
-Cyrillic, and emoji. Android emits `?` for unsupported glyphs, and npm normally
-replaces characters outside Windows-1252 with `?`. Only npm exposes caller-
-provided PDF font embedding. Use a font that covers your text and permits PDF
-embedding and distribution; font coverage alone does not ensure correct
-Arabic or Indic shaping. See the [npm font options](npm%20package/README.md#presets-and-colors)
-and the [international text validation notes](docs/OBJECTIVES_I_T.md#objective-m-international-text-and-pdf-fonts-p2).
+Combining marks and zero-width joiners are preserved by text, HTML, and DOCX
+conversions. PDF output remains subject to font glyph coverage and does not
+perform complex-script shaping; use a font with the needed glyphs where the
+platform supports custom PDF fonts.
 
 ### Errors
 
