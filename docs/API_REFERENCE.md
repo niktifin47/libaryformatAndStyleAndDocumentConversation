@@ -59,6 +59,28 @@ import, capability query, or conversion between formats that do not need those
 dependencies must still work when the optional packages are absent. A missing
 required package must produce the corresponding actionable dependency error.
 
+## Cross-platform conversion contract
+
+The [shared contract vectors](../test-fixtures/cross-platform-contract.json)
+exercise Python, npm, and Android through their public conversion APIs.
+Compare semantic output, not DOCX/PDF bytes or HTML styling.
+
+| Area | Shared behavior |
+| --- | --- |
+| Text input | On the sampled Markdown and plain-text inputs, strings and UTF-8 bytes produce the same Markdown. CRLF, LF, and CR line endings work in the same document without losing supplementary characters or combining marks. |
+| Structure | Recognized headings and adjacent list types stay separate; a new ordered group after a heading restarts at 1. Separate DOCX numbering instances can carry explicit start overrides; see the [extraction fixtures](../README.md#verified-extraction-boundaries) for the numbering cases. |
+| DOCX whitespace | The [shared XML sample](../test-fixtures/docx-whitespace.xml) keeps run tabs and text/carriage-return breaks, omitting tab stops, page-break markers, and deleted revision text. |
+| Failures and limits | Malformed UTF-8 and invalid DOCX containers are typed parse errors with format context; UTF-8 diagnostics include a byte offset. Error class names and lower-level diagnostic details can differ. The exact byte and code-point limits, error precedence, and empty-input behavior are also covered by existing platform tests. |
+| Hidden characters | Inspection reports the code point and zero-based block and code-point offsets. Conversion preserves the text by default; opt-in cleanup removes the sampled zero-width space, normalizes the nonbreaking space, and preserves the emoji joiner. Warning delivery and Unicode character names are not shared assertions. |
+| Output safety | HTML renderers escape extracted text. Existing platform tests cover escaping without requiring identical HTML across renderers. |
+
+Capabilities remain platform-specific: Android does not read HTML, RTF, ODT,
+reStructuredText, or TeX. Run the RTF vectors on Python and npm only. The
+[conversion fidelity matrix](../README.md#conversion-fidelity-matrix) also
+documents extraction differences such as nested DOCX table cells and PDF
+layout and glyph limits. A difference outside the shared contract is not by
+itself a regression.
+
 ## Compatibility and deprecation policy
 
 Within an established major version, preserve public names, package subpaths,

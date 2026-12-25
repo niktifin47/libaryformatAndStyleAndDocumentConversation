@@ -17,6 +17,8 @@ import {
   getFormatCapabilities,
   formatContent,
   formatFile,
+  inspectDocument,
+  parseMarkdown,
 } from "../src/index.ts";
 import { normalizePdfDataUrl } from "../src/readers/pdf.ts";
 import {
@@ -59,6 +61,22 @@ interface CrossPlatformContract {
     readonly input: string;
     readonly expected: string;
   }[];
+  readonly malformedInputs: readonly {
+    readonly name: string;
+    readonly inputFormat: string;
+    readonly bytes: readonly number[];
+    readonly diagnosticPrefix: string;
+  }[];
+  readonly docxWhitespace: { readonly xml: string; readonly expected: string };
+  readonly hiddenCharacters: {
+    readonly input: string;
+    readonly findings: readonly {
+      readonly blockIndex: number;
+      readonly offset: number;
+      readonly codepoint: string;
+    }[];
+    readonly cleaned: string;
+  };
   readonly sharedCapabilities: readonly {
     readonly extension: string;
     readonly canRead: boolean;
@@ -108,12 +126,40 @@ test("shared conversion fixtures match expected Markdown", async () => {
   const contract = await crossPlatformContract();
 
   for (const fixture of contract.conversions) {
-    assert.equal(
-      await formatContent(fixture.input, fixture.inputFormat, fixture.outputFormat),
-      fixture.expected,
+    for (const input of [fixture.input, encode(fixture.input)]) {
+      assert.equal(
+        await formatContent(input, fixture.inputFormat, fixture.outputFormat),
+        fixture.expected,
+        fixture.name,
+      );
+    }
+  }
+});
+
+test("shared malformed inputs report parse errors", async () => {
+  const { malformedInputs } = await crossPlatformContract();
+  for (const fixture of malformedInputs) {
+    await assert.rejects(
+      formatContent(Uint8Array.from(fixture.bytes), fixture.inputFormat, ".md"),
+      (error) => error instanceof DocumentParseError && error.message.startsWith(fixture.diagnosticPrefix),
       fixture.name,
     );
   }
+});
+
+test("shared hidden characters are reported and only removed on request", async () => {
+  const { hiddenCharacters: fixture } = await crossPlatformContract();
+  assert.deepEqual(
+    inspectDocument(parseMarkdown(fixture.input)).map(({ blockIndex, offset, codepoint }) =>
+      ({ blockIndex, offset, codepoint }),
+    ),
+    fixture.findings,
+  );
+  assert.equal(await formatContent(fixture.input, ".md", ".md"), fixture.input + "\n");
+  assert.equal(
+    await formatContent(fixture.input, ".md", ".md", { removeHiddenCharacters: true }),
+    fixture.cleaned,
+  );
 });
 
 test("shared format capabilities match the cross-platform contract", async () => {
@@ -155,7 +201,54 @@ test("RTF paragraph and unknown-codepage behavior matches Python", async () => {
   }
 });
 
+interface ExtractionFidelity {
+  readonly docxEntries: Record<string, string | readonly string[]>;
+  readonly docxMarkdown: { readonly npmAndAndroid: string };
+  readonly odtEntries: Record<string, string>;
+  readonly odtMarkdown: string;
+  readonly rtfInput: string;
+  readonly rtfMarkdown: string;
+  readonly pdfLines: readonly string[];
+  readonly pdfWords: readonly string[];
+}
+
+test("shared extraction fidelity fixtures", async (t) => {
+  const fixture = JSON.parse(await readFile(
+    new URL("../../test-fixtures/extraction-fidelity.json", import.meta.url), "utf8",
+  )) as ExtractionFidelity;
+
+  await t.test("DOCX lists, table order, body scope, revisions, and links", async () => {
+    const source = zip(Object.fromEntries(
+      Object.entries(fixture.docxEntries).map(([name, text]) => [
+        name, typeof text === "string" ? text : text.join("\n"),
+      ]),
+    ));
+    assert.equal(await formatContent(source, ".docx", ".md"), fixture.docxMarkdown.npmAndAndroid);
+    const html = await formatContent(source, ".docx", ".html");
+    assert.match(html, /<p>Visible link label<\/p>/);
+    assert.ok(!html.includes("https://example.invalid/destination"));
+  });
+  await t.test("ODT whitespace and paragraph order", async () => {
+    assert.equal(await formatContent(zip(fixture.odtEntries), ".odt", ".md"), fixture.odtMarkdown);
+  });
+  await t.test("RTF Unicode and group-scoped fallback lengths", async () => {
+    assert.equal(
+      await formatContent(encode(fixture.rtfInput), ".rtf", ".md"), fixture.rtfMarkdown,
+    );
+  });
+  await t.test("PDF column text follows stream order in the sample", async () => {
+    const markdown = await formatContent(encode(fixture.pdfLines.join("\n")), ".pdf", ".md");
+    assert.deepEqual(markdown.trim().split(/\s+/), fixture.pdfWords);
+  });
+});
+
 // --- DOCX ---
+
+test("shared DOCX fixture preserves text tabs and breaks only", async () => {
+  const { docxWhitespace: fixture } = await crossPlatformContract();
+  const xml = await readFile(new URL(`../../test-fixtures/${fixture.xml}`, import.meta.url), "utf8");
+  assert.equal(await formatContent(zip({ "word/document.xml": xml }), ".docx", ".md"), fixture.expected);
+});
 
 test("DOCX output round-trips headings, lists, and styles", async () => {
   const source = "# Summary\n\nBody text.\n\n- First item\n\n1. One\n2. Two";
