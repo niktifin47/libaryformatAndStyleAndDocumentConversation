@@ -407,3 +407,19 @@ evidence. Retain the existing P2 priorities for L and M pending new consumer
 evidence; documented fidelity and glyph limitations remain, but this review
 did not establish a new consumer-impact basis for reprioritizing them. No
 priority change is recommended solely from issue or milestone counts.
+
+### T01 inventory refresh, 2026-12-25
+
+The live inventory at approximately 09:27 UTC contained 33 open issues:
+5 objective trackers (Q, T, U, X, and Y) and 28 milestone-assigned tasks
+(Q11-Q12, T01-T12, U03-U10, X03-X04 and X08-X10, and Y10). It also contained
+287 repository milestones: 166 open and 138 open milestones with no open issues.
+These counts are a snapshot, not an approval to close milestones or change
+project priorities.
+
+Reproduce the issue and milestone counts with the paginated API queries below:
+
+```sh
+gh api --paginate --slurp 'repos/niktifin47/document-format-toolkit/issues?state=open&per_page=100'
+gh api --paginate --slurp 'repos/niktifin47/document-format-toolkit/milestones?state=all&per_page=100'
+```
