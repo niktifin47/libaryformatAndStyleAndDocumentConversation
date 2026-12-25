@@ -252,7 +252,10 @@ Keeping those contracts stable matters to downstream developers.
 The existing roadmap calls for benchmarks; synthetic PDF numbers are not
 general performance guarantees. Hostile PDF measurements depend on objective I.
 
-1. Define representative non-sensitive benchmark inputs.
+1. Define representative non-sensitive benchmark inputs. **Q01 evidence:** use
+   the [cross-format benchmark input policy](SECURITY.md#cross-format-benchmark-input-policy),
+   which separates synthetic baselines and bounded scale-ups for every supported
+   format family and requires provenance, reproducibility, and privacy checks.
 2. Measure small and large plain-text conversion.
 3. Measure DOCX extraction and rendering separately.
 4. Measure ODT and RTF extraction where supported.
