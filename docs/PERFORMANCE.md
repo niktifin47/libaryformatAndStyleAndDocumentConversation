@@ -91,10 +91,12 @@ device was unavailable.
 
 ## Automation and budgets
 
-Focused tests check sample determinism, output shape, supported cases, and
-iteration bounds. Their subprocess timeouts prevent a hung probe from
-blocking indefinitely; they are not performance budgets. No throughput,
-latency, or memory regression budget is enforced by these probes. Agree on
-budgets only after collecting repeated baselines on controlled representative
-machines and deciding acceptable variance and failure handling. The decision
-on numeric budgets is deferred; Q11 remains open.
+Focused tests check sample determinism, output shape, supported cases, accepted
+1 and 20 iteration limits, invalid and out-of-range iteration counts, and
+retention fields on supported platforms. Subprocess timeouts prevent a hung
+probe from blocking indefinitely. These checks are stability and boundary
+guards, not performance budgets. No throughput, latency, or memory regression
+budget is enforced by these probes. Agree on budgets only after collecting
+repeated baselines on controlled representative machines and deciding acceptable
+variance and failure handling. The decision on numeric budgets is deferred;
+Q11 remains open.
