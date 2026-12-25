@@ -62,3 +62,17 @@ def test_benchmark_rejects_unbounded_iteration_counts(iterations):
     result = run_benchmark("--case", "plain", "--iterations", iterations)
     assert result.returncode != 0
     assert "--iterations must be between 1 and 20" in result.stderr
+
+
+@pytest.mark.parametrize("iterations", ["1", "20"])
+def test_benchmark_accepts_bounded_iteration_limits(iterations):
+    result = run_benchmark("--case", "plain", "--iterations", iterations)
+    assert result.returncode == 0, result.stderr
+    measurement = json.loads(result.stdout)
+    assert len(measurement["phases"]["conversion"]["samples_seconds"]) == int(iterations)
+
+
+def test_benchmark_rejects_non_integer_iteration_counts():
+    result = run_benchmark("--case", "plain", "--iterations", "not-an-integer")
+    assert result.returncode != 0
+    assert "invalid int value" in result.stderr
