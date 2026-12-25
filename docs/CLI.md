@@ -1,5 +1,8 @@
 # Python and Node.js command-line guide
 
+For the publication-ready command reference and troubleshooting index, see
+[the CLI reference wiki fallback](wiki/CLI-Reference.md).
+
 Both packages install an `api-format-fix` command. By default it converts one
 file to another and infers formats from the paths. Examples below use a
 POSIX-style shell; for byte-exact binary pipes on Windows, use a shell that

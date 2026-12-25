@@ -344,6 +344,7 @@ export async function main(argv: readonly string[], io: CliIo = processIo()): Pr
   return 0;
 }
 
+/** Parse the public CLI surface before dispatching informational or conversion modes. */
 function parseArguments(argv: readonly string[]) {
   return parseArgs({
     args: [...argv],

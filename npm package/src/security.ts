@@ -4,6 +4,7 @@ import { SUSPICIOUS_CHARACTER_NAMES } from "./unicodeNames.ts";
 import { isPySpace } from "./text.ts";
 
 export interface HiddenCharacterFinding {
+  /** Zero-based block position, character offset, code point, and Unicode name. */
   readonly blockIndex: number;
   /** Offset in Unicode code points within the block text. */
   readonly offset: number;
@@ -30,7 +31,7 @@ function describe(codePoint: number): string {
   return SUSPICIOUS_CHARACTER_NAMES.get(codePoint) ?? "UNNAMED CONTROL CHARACTER";
 }
 
-/** Find invisible or control characters in extracted document text. */
+/** Locate suspicious Unicode controls and unusual whitespace without changing the document. */
 export function inspectDocument(document: Document): readonly HiddenCharacterFinding[] {
   const findings: HiddenCharacterFinding[] = [];
   document.blocks.forEach((block, blockIndex) => {
@@ -51,7 +52,7 @@ export function inspectDocument(document: Document): readonly HiddenCharacterFin
   return findings;
 }
 
-/** Return a copy with controls removed and unusual whitespace normalized to a space. */
+/** Return a document copy with controls removed and unusual whitespace normalized. */
 export function removeSuspiciousCharacters(document: Document): Document {
   return createDocument(
     document.blocks.map((block) => {
