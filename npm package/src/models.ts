@@ -82,6 +82,7 @@ const LIMIT_NAMES = [
   "maxTotalDecompressedBytes",
 ] as const;
 
+/** Validate caller-supplied limits before file or memory conversion begins. */
 export function validateResourceLimits(limits: ResourceLimits | null | undefined): void {
   if (limits == null) return;
   for (const name of LIMIT_NAMES) {
@@ -92,6 +93,7 @@ export function validateResourceLimits(limits: ResourceLimits | null | undefined
   }
 }
 
+/** Build an immutable document snapshot from parser or caller-supplied blocks. */
 export function createDocument(blocks: readonly DocumentBlock[]): Document {
   return Object.freeze({ blocks: Object.freeze(blocks.map((block) => Object.freeze({ ...block }))) });
 }

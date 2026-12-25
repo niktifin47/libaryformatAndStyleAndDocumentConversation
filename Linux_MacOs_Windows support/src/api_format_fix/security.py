@@ -7,6 +7,8 @@ from .models import Document, DocumentBlock
 
 @dataclass(frozen=True)
 class HiddenCharacterFinding:
+    """A zero-based block position, character offset, code point, and Unicode name."""
+
     block_index: int
     offset: int
     codepoint: str

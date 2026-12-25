@@ -49,6 +49,8 @@ def _diagnostics() -> dict[str, object]:
 
 
 def _positive_integer(value: str) -> int:
+    """Argparse converter for positive, decimal integer resource limits."""
+
     try:
         parsed = int(value)
     except ValueError as error:
@@ -59,6 +61,8 @@ def _positive_integer(value: str) -> int:
 
 
 class _Parser(argparse.ArgumentParser):
+    """Argument parser that separates usage, conversion, and cancellation exits."""
+
     json_errors = False
 
     def fail(self, message: str, code: int, kind: str, stack: str | None = None) -> NoReturn:
@@ -81,6 +85,8 @@ class _Parser(argparse.ArgumentParser):
 
 
 def _batch_jobs(inputs: list[str], directory: Path, suffix: str) -> list[tuple[str | None, str]]:
+    """Plan batch destinations before conversion so collisions fail without writes."""
+
     if not directory.is_dir():
         raise ValueError("--output-dir must be an existing directory.")
     jobs = []
@@ -101,6 +107,14 @@ def _batch_jobs(inputs: list[str], directory: Path, suffix: str) -> list[tuple[s
 
 
 def main() -> None:
+    """Parse CLI arguments, execute one conversion or informational command, and exit.
+
+    File and stdin/stdout handling is intentionally sequential. Batch mode plans
+    all destinations first but does not roll back completed files after a later
+    failure. The process exits with 0 for success, 2 for usage/conversion errors,
+    130 for cancellation, and 1 for unexpected or debug-mode failures.
+    """
+
     parser = _Parser(
         prog="api-format-fix",
         description="Apply a reusable style to supported text-based document formats.",
