@@ -12,10 +12,10 @@ Python 3.10 or later:
 python -m pip install "./Linux_MacOs_Windows support[all]"
 ```
 
-Node.js 22.18 or later:
+Node.js 22.13 or later:
 
 ```shell
-npm install @niktifin47/api-format-fix
+npm install @niktifin42/api-format-fix
 ```
 
 Both packages expose `api-format-fix`.
