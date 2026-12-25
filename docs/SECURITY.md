@@ -144,6 +144,40 @@ legally shareable fixtures and record each sample's hash, byte size, page count,
 runtime, parser version, and configured limits without recording document contents.
 Never use private user documents as benchmark fixtures.
 
+### Cross-format benchmark input policy
+
+Benchmark inputs must be synthetic, author-controlled, and redistributable. They
+must not contain private documents, customer data, credentials, external URLs, or
+unlicensed third-party material. Generated binary documents use fixed seeds,
+fixed metadata, and repository-controlled generator code; source text uses short,
+non-sensitive sentences and Unicode boundary cases already covered by the shared
+fixtures.
+
+Define one small baseline and one bounded scale-up for every measured format:
+
+| Format or operation | Small baseline | Scale-up and boundaries |
+| --- | --- | --- |
+| Plain text and Markdown | A short UTF-8 document with one paragraph and a few block transitions | A larger deterministic text stream; cover headings, lists, mixed newlines, terminal newline, and Unicode |
+| DOCX extraction/rendering | A small repository-generated archive with paragraphs, one list, and basic styling | Separate nested-list, numbering, table, wrap, tab, and long-token cases; keep archive and ZIP expansion bounded |
+| ODT and RTF extraction | A small deterministic document using supported paragraphs, lists, and basic text | Separate paragraph/list transitions, markup boundaries, malformed controls, and supported code-page behavior |
+| HTML | A small escaped document with headings, paragraphs, and both list types | Separate entity-looking text, deep but bounded nesting, malformed tags, and hidden-character inputs |
+| PDF extraction | Generated ordinary text and one or more pages | Separate high page count, indirect object graph, compressed streams, images, malformed/truncated controls, and configured limits |
+| Output generation | A shared document fixture converted to one supported output format | Repeat Markdown, HTML, DOCX, and PDF generation separately; isolate layout-heavy PDF work |
+
+Keep format parsing, extraction, rendering, and output timing as separate
+measurements. Do not report one aggregate conversion time as evidence for a parser
+or renderer component. Record peak process memory and elapsed time separately from
+language-heap measurements; preserve the platform-specific caveats in the metric
+checklist below.
+
+External fixtures require an explicit redistribution permission or license, a
+source URL or provenance record, fixed runtime/tool versions, a SHA-256 digest,
+and a review that excludes private payloads. Where an external fixture is
+unavailable or its permissions are unclear, use a repository-generated synthetic
+fixture instead. Reproduce all generated samples in disposable offline workers
+and compare hashes and fixed boundaries after changing a generator or parser
+dependency.
+
 Measure one sample per disposable, offline worker with read-only input, bounded
 memory and CPU, and a host-side timeout. Record elapsed time, peak process memory,
 and extracted text size separately; Python's `tracemalloc` value is Python heap
