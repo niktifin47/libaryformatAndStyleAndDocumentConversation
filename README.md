@@ -65,6 +65,8 @@ The `.cv` extension is treated as Markdown text, so headings and lists can be us
 `format_file` uses the paths supplied by the caller, including absolute paths outside the current working directory. Applications that accept paths from untrusted users should validate and constrain them to an allowed directory before calling the library.
 For untrusted documents, `ResourceLimits` and the CLI's `--max-input-bytes`, `--max-pdf-pages`, `--max-text-chars`, `--max-decompressed-bytes`, and `--max-total-decompressed-bytes` options can reject oversized input or extraction. `max_decompressed_bytes` caps each DOCX/ODT XML package part, while `max_total_decompressed_bytes` caps the sum of all ZIP entries. ZIP archives with more than 10,000 entries, a central directory larger than 16 MiB, or a per-entry compression ratio above 900:1 are rejected. DOCX/ODT XML nesting is capped at 256 levels, HTML at 512 elements, and Python/npm RTF at 256 nested groups and 32-character control words. These are guardrails, not a parser sandbox; PDF page/text limits are checked after the PDF parser opens the file and do not bound its initial memory or CPU use. See [the security notes](docs/SECURITY.md) for a process-isolation example.
 
+Synthetic benchmark commands and cross-platform evidence boundaries are documented in [Performance and cross-platform benchmark evidence](docs/PERFORMANCE.md). Benchmark timing and memory observations are host-specific and are not general guarantees.
+
 ```python
 from api_format_fix import ResourceLimits, format_file
 
