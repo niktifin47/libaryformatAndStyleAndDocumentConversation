@@ -376,8 +376,9 @@ gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/
   --jq '.[] | select(.open_issues == 0) | {number, title, open_issues, closed_issues, html_url}'
 ```
 
-An open milestone with no items is included; a closed milestone or one with an
-open item is not. GitHub's counters include pull requests as well as issues.
+An open milestone with no open items is included, whether it has closed items
+or none; a closed milestone or one with an open item is not. GitHub's counters
+include pull requests as well as issues.
 For each candidate, inspect its linked issues and pull requests, closure
 reasons, merged changes, and acceptance evidence before proposing a disposition.
 Zero open items does not prove completion, particularly when an item was closed
