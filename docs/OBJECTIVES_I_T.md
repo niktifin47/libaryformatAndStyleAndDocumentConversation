@@ -406,6 +406,54 @@ DOCX text, while npm's PDF reader supplies standard-font data. Those changes
 must not be attributed to the v0.3.0 tag. A GitHub release alone does not
 verify that every registry or Android distribution contains those changes.
 
+#### T06 release-boundary review, 2026-12-29
+
+The latest GitHub release was `v0.3.0`, published 2026-12-09; its tag resolves
+to `7be9edd79ddd78ef2cbe81f2222ce8c846a75bf3`. This review compares that tag
+with main revision `8dce1d807909da56b124b78f1dfb35bc21b0cc59`, not with
+subsequent commits:
+
+| Area | `v0.3.0` tag | Reviewed `main` revision |
+| --- | --- | --- |
+| Python version | `api_format_fix.__version__` is `0.3.0`. | Still `0.3.0`; a version string alone does not identify this source revision. |
+| npm identity | The source package is `@niktifin47/api-format-fix` version `0.3.0`. | The source package is `@niktifin42/api-format-fix` version `0.3.0`; its PDF reader also supplies PDF.js standard-font data using normalized paths. |
+| Android file API | The tagged `ApiFormatFix` has no `formatFile` method. | `formatFile` reads the input before atomically replacing the destination; failures can still leave cleanup or filesystem errors for the caller to handle. |
+| Android malformed UTF-8 | The decoder rejects malformed bytes, but does not wrap its decoding exception as `DocumentParseException`. | The decoder reports `DocumentParseException` with format and byte-offset context and retains the cause. |
+
+The npm [PDF tests](../npm%20package/test/formats.test.ts) exercise normalized
+Windows and POSIX font paths and standard-font extraction. Android's
+[`AtomicFileConversionTest.kt`](../mobile%20development%20support/android/src/test/kotlin/com/niktifin47/apiformatfix/AtomicFileConversionTest.kt)
+covers successful replacement and malformed or oversized inputs preserving an
+existing destination; [`ApiFormatFixTest.kt`](../mobile%20development%20support/android/src/test/kotlin/com/niktifin47/apiformatfix/ApiFormatFixTest.kt)
+covers malformed UTF-8 across byte entry points. These are source/test
+comparisons, not tests of installed registry artifacts or physical devices.
+
+On 2026-12-29, PyPI metadata listed LFSDC `0.3.0` as latest and npm metadata
+listed `@niktifin42/api-format-fix` `0.3.0` as latest. The public npm lookup for
+the tag's `@niktifin47/api-format-fix` name returned 404. Metadata and matching
+version numbers do not establish that either registry artifact matches the tag
+or this main revision. Android source inclusion depends on the revision used;
+a configured publishing workflow does not establish Maven availability.
+For installed packages, inspect the actual artifact and its release evidence
+before assuming the later behavior.
+
+From a checkout with the tag and reviewed commit available, reproduce the
+source comparison with:
+
+```sh
+git rev-parse 'v0.3.0^{}'
+git show 'v0.3.0:Linux_MacOs_Windows support/src/api_format_fix/__init__.py'
+git show '8dce1d807909da56b124b78f1dfb35bc21b0cc59:Linux_MacOs_Windows support/src/api_format_fix/__init__.py'
+git diff v0.3.0 8dce1d807909da56b124b78f1dfb35bc21b0cc59 -- 'npm package/package.json' 'npm package/src/readers/pdf.ts' 'mobile development support/android/src/main/kotlin/com/niktifin47/apiformatfix/ApiFormatFix.kt'
+python -m pip index versions LFSDC
+npm view @niktifin42/api-format-fix version
+npm view @niktifin47/api-format-fix version
+```
+
+The registry lookups are live and can change or fail. This review makes no
+claim that every behavior was compared or that any release was published
+after the snapshot; no compatibility change is proposed.
+
 **T07 — examples.** The Python example ran against a freshly built wheel in
 an isolated environment. The npm example type-checked and ran against the
 built package; its packed consumer test also passed. The Android example runs
