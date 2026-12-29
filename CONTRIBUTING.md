@@ -518,6 +518,38 @@ from `mobile development support`, run this twice with JDK 17 and
 
 The test does not prove independence from every possible ordering or platform.
 
+### X08 plain-JVM test pilot
+
+On Windows, starting at clean main `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e`,
+two Markdown parsing tests were moved unchanged from the Robolectric-backed
+`MarkdownEscapingTest` to `MarkdownParsingJvmTest`, which uses the standard
+JUnit runner and no Android context. The DOCX escaping test still needs
+Robolectric. No production code, test assertions, or coverage exclusions were
+changed. The existing U09 seeded file-conversion test remains in the full suite.
+
+Before and after the move, all 91 Android unit tests passed with no failures,
+errors, or skips; the test inventory matched after accounting for the two moved
+class names. Both coverage reports measured 1197/1291 lines, 772/964 branches,
+and 68/68 color branches. Assembly, lint, and the existing coverage gate passed.
+This is JVM/Robolectric evidence, not a device run.
+
+A temporary mutation removing `+` as a Markdown list marker made the moved
+delimiter test fail on `+ Plus item`; restoring the parser passed the full
+suite. The warm forced test/report runs took 23.872 seconds before and 16.773
+seconds after, using JDK 17.0.12, Gradle 9.9.4, SDK 35 revision 2, Build Tools
+35.0.0, and JaCoCo 0.8.12. These are single observations on a shared host with
+other work running, not evidence of a repeatable speedup or a budget.
+
+From `mobile development support`, use JDK 17 and set `ANDROID_HOME` to the SDK:
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest --rerun :android:createDebugUnitTestCoverageReport --rerun --no-daemon --no-build-cache --console=plain
+python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml
+```
+
+The pilot was authorized independently of X07; performance and flake budgets
+remain unagreed and require their own representative measurements and decision.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
