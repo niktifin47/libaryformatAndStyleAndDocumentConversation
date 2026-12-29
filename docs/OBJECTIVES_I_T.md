@@ -352,6 +352,16 @@ Propose closing D10 milestone 44 after owner review of #92 and the linked
 benchmark evidence; the other 110 candidates require individual review.
 Do not change unrelated milestone states without separate approval.
 
+**T04 recheck, 2026-12-29.** At `61b731cdf8567196e4d7a5298e90ff5740776833`,
+GitHub still reported #92 closed as completed, not open. D01-D15 are
+milestones 35-49; each remained open with zero open issues and one closed issue.
+The D10 milestone's sole issue is #92. Recheck the live state with the
+paginated milestone command above, `gh issue view 92 --json state,stateReason,milestone`,
+and `gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=all&milestone=44&per_page=100'`.
+Milestone counters include pull requests, so inspect their membership before
+interpreting changes. This is a status check, not a new verification of every
+closed issue's acceptance criteria or authorization to close milestones.
+
 **T02 and T05 — merged-code sampling.** The closed E-H trackers are #98,
 #114, #130 and #146. This is a representative check, not an independent audit
 of every closed issue: E01/E02 (#99/#100) are reflected in
