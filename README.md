@@ -484,7 +484,7 @@ npm test
 npm run build
 ```
 
-Pull requests and pushes to main run tests for changed platforms only. Python checks cover Linux, Windows, and macOS with Python 3.10 through 3.14 and Linux distribution containers; Android runs tests, build, and lint; npm is type-checked, tested, built, and packed on Node.js 22 and 24. Changes to shared CI configuration run all platform checks. The stable `CI` summary fails if change detection or any required job fails. CodeQL analyzes affected languages on changes and all languages on its weekly schedule; PRs with no platform changes run Python CodeQL for the required code-scanning check. See [Contributing](CONTRIBUTING.md) for local commands and diagnostics.
+Pull requests and pushes to main run tests for changed platforms only. Python checks cover Linux, Windows, and macOS with Python 3.10 through 3.14 and Linux distribution containers; Android runs tests, build, and lint; npm is type-checked, tested, built, and packed on Node.js 22 and 24. Changes to shared CI configuration run all platform checks. The stable `CI` summary fails if change detection or any required job fails. CodeQL analyzes all languages on pull requests and weekly, and affected languages on other changes. See [Contributing](CONTRIBUTING.md) for local commands and diagnostics.
 
 The single **Coordinated Maven and PyPI release** workflow is dispatched
 manually from `main`. It requires an exact checked commit, an existing matching

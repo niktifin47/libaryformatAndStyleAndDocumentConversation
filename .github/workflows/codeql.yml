@@ -49,15 +49,13 @@ jobs:
           ANDROID_CODE: ${{ steps.platforms.outputs.android-code }}
           NPM: ${{ steps.platforms.outputs.npm }}
         run: |
-          if [ "$FORCE_ALL_LANGUAGES" = "true" ]; then
+          if [ "$FORCE_ALL_LANGUAGES" = "true" ] || [ "$PULL_REQUEST" = "true" ]; then
             matrix='[{"language":"python","build-mode":"none"},{"language":"java-kotlin","build-mode":"manual"},{"language":"javascript-typescript","build-mode":"none"}]'
           else
-            matrix="$(jq -cn --arg scheduled "$SCHEDULED" --arg pr "$PULL_REQUEST" --arg python "$PYTHON" \
+            matrix="$(jq -cn --arg scheduled "$SCHEDULED" --arg python "$PYTHON" \
               --arg android_code "$ANDROID_CODE" --arg npm "$NPM" '
               [
-                if $scheduled == "true" or $python == "true" or
-                  ($pr == "true" and $python != "true" and $android_code != "true" and $npm != "true")
-                  then {"language":"python","build-mode":"none"} else empty end,
+                if $scheduled == "true" or $python == "true" then {"language":"python","build-mode":"none"} else empty end,
                 if $scheduled == "true" or $android_code == "true" then {"language":"java-kotlin","build-mode":"manual"} else empty end,
                 if $scheduled == "true" or $npm == "true" then {"language":"javascript-typescript","build-mode":"none"} else empty end
               ]')"

@@ -6,7 +6,7 @@
 4. In `Linux_MacOs_Windows support`, run `python -m ruff check .`, `python -m pytest`, and `python -m build`.
 5. In `mobile development support`, run `.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Windows or `bash ./gradlew :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Linux/macOS.
 6. When changing the TypeScript package, run `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:packed` in `npm package`.
-7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. The always-run summary passes only when affected platform jobs succeed and unaffected platform jobs are skipped; unexpected statuses fail the summary. Changes to shared CI configuration run all checks. CodeQL runs affected languages on changes and all languages weekly. For PRs without platform changes, Python CodeQL still runs to supply the separately required GitHub code-scanning check.
+7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. The always-run summary passes only when affected platform jobs succeed and unaffected platform jobs are skipped; unexpected statuses fail the summary. Changes to shared CI configuration run all checks. CodeQL runs all configured languages on pull requests and weekly, and affected languages on other changes. Full PR analysis lets code scanning compare all configurations with `main`.
 
 ## Test fixtures
 
@@ -562,6 +562,13 @@ lines and 56 additional covered branches include the U08 DOCX tests in
 [#455](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/455);
 the intervening X08 test move is described below.
 
+An independent repeat using the clean and forced-warm U01 procedure above
+measured the U01 revision at 23.571 and 28.282 seconds and the after-U08
+revision at 22.994 and 20.973 seconds, respectively. Both runs at each revision
+had identical test totals and coverage counters. These measurements disabled
+the build cache but retained dependency caches and used single-use daemons;
+they are not comparable to the test, assembly and lint timings in the table.
+
 The confirmed defect in this work was Android PDF long-token overflow beyond
 the page margins, fixed and covered by glyph-coordinate assertions in
 [#438](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/438).
@@ -575,6 +582,10 @@ The controlled mutations in
 [#453](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/453)
 and the U08 numbering mutation above demonstrate assertion sensitivity; they
 are seeded regressions, not additional discovered production defects.
+The [first Android batch](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/389)
+also fixed overflowing DOCX heading errors, loss of numbering during cleanup,
+and invalid XML output; [color invariants](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/441)
+received additional focused assertions.
 
 Reviewing the Android build configuration and test changes from U01 through
 U08 found no added production coverage exclusions or test-disable annotations.
