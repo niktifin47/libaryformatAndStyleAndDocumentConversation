@@ -68,7 +68,7 @@ def node_report(color_covered: int = 10) -> str:
 def android_report(
     color_covered: int = 10,
     *,
-lines: tuple[int, int] = (1197, 94),
+    lines: tuple[int, int] = (1197, 94),
     branches: tuple[int, int] = (772, 192),
 ) -> str:
     return (
@@ -137,27 +137,27 @@ def test_android_gate_enforces_unrounded_ratchet(tmp_path, passing, failing, lab
 @pytest.mark.parametrize(
     "contents",
     [
-        android_report().replace("<counter type='LINE' covered='10' missed='0'/>", ""),
-        android_report().replace("type='LINE' covered='10' missed='0'", "type='LINE' covered='0' missed='0'"),
+        android_report().replace("<counter type='LINE' covered='1197' missed='94'/>", ""),
+        android_report().replace("type='LINE' covered='1197' missed='94'", "type='LINE' covered='0' missed='0'"),
         android_report().replace(
-            "<counter type='LINE' covered='10' missed='0'/>",
-            "<counter type='LINE' covered='10' missed='0'/>" * 2,
+            "<counter type='LINE' covered='1197' missed='94'/>",
+            "<counter type='LINE' covered='1197' missed='94'/>" * 2,
         ),
         android_report().replace(
-            "</package><counter type='LINE' covered='10' missed='0'/>"
-            "<counter type='BRANCH' covered='10' missed='0'/>",
-            "</package><counter type='LINE' covered='10' missed='0'/>",
+            "</package><counter type='LINE' covered='1197' missed='94'/>"
+            "<counter type='BRANCH' covered='772' missed='192'/>",
+            "</package><counter type='LINE' covered='1197' missed='94'/>",
         ),
         android_report().replace(
             "</report>",
-            "<counter type='BRANCH' covered='10' missed='0'/></report>",
+            "<counter type='BRANCH' covered='772' missed='192'/></report>",
         ),
         android_report().replace("name='OklchColor.kt'", "name='Other.kt'"),
         android_report().replace(
             "</sourcefile>", "</sourcefile><sourcefile name='OklchColor.kt'/>",
         ),
         android_report().replace(
-            "<counter type='BRANCH' covered='10' missed='0'/></report>",
+            "<counter type='BRANCH' covered='772' missed='192'/></report>",
             "<counter type='BRANCH' covered='0' missed='0'/></report>",
         ),
         android_report().replace(
