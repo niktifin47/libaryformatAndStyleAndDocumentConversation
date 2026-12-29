@@ -236,6 +236,73 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun docxNumberingHandlesUnqualifiedAttributesAndInvalidLevels() {
+        val context = RuntimeEnvironment.getApplication()
+        val document = """
+            <document><body>
+              <p><pPr><numPr><ilvl val="-1"/><numId val="1"/></numPr></pPr><r><t>Default start</t></r></p>
+              <p><pPr><numPr><ilvl val="invalid"/><numId val="2"/></numPr></pPr><r><t>Overridden bullet</t></r></p>
+              <p><pPr><numPr><numId val="3"/></numPr></pPr><r><t>Override only</t></r></p>
+            </body></document>
+        """.trimIndent()
+        val numbering = """
+            <numbering>
+              <abstractNum abstractNumId="10">
+                <lvl ilvl="-1"><start val="0"/><numFmt val="decimal"/></lvl>
+              </abstractNum>
+              <num numId="1"><abstractNumId val="10"/></num>
+              <num numId="2">
+                <abstractNumId val="10"/>
+                <lvlOverride ilvl="-1"><lvl><numFmt val="bullet"/></lvl></lvlOverride>
+              </num>
+              <num numId="3">
+                <lvlOverride ilvl="0"><startOverride val="5"/><lvl><numFmt val="decimal"/></lvl></lvlOverride>
+              </num>
+            </numbering>
+        """.trimIndent()
+
+        val source = docxWithDocumentXml(document, numbering)
+        val markdown = ApiFormatFix.formatContent(context, source, "docx", "md")
+            .toString(Charsets.UTF_8)
+        val html = ApiFormatFix.formatContent(context, source, "docx", "html")
+            .toString(Charsets.UTF_8)
+
+        assertEquals("1. Default start\n\n- Overridden bullet\n\n5. Override only\n", markdown)
+        assertTrue("<ul>\n<li>Overridden bullet</li>\n</ul>" in html)
+        assertTrue("<ol start=\"5\">\n<li>Override only</li>\n</ol>" in html)
+    }
+
+    @Test
+    fun docxNumberingOverridesPreserveBaseFormatAndDefaultInvalidStarts() {
+        val context = RuntimeEnvironment.getApplication()
+        val document = """
+            <document><body>
+              <p><pPr><numPr><numId val="1"/></numPr></pPr><r><t>Invalid start</t></r></p>
+              <p><pPr><numPr><numId val="2"/></numPr></pPr><r><t>Level start</t></r></p>
+              <p><pPr><numPr><numId val="3"/></numPr></pPr><r><t>Missing start</t></r></p>
+              <p><pPr><numPr><ilvl val="1"/><numId val="4"/></numPr></pPr><r><t>Nested level</t></r></p>
+            </body></document>
+        """.trimIndent()
+        val numbering = """
+            <numbering>
+              <abstractNum abstractNumId="10">
+                <lvl ilvl="0"><start val="7"/><numFmt val="decimal"/></lvl>
+              </abstractNum>
+              <num numId="1"><abstractNumId val="10"/><lvlOverride ilvl="0"><startOverride val="0"/></lvlOverride></num>
+              <num numId="2"><abstractNumId val="10"/><lvlOverride ilvl="0"><lvl><start val="4"/></lvl></lvlOverride></num>
+              <num numId="3"><abstractNumId val="10"/><lvlOverride ilvl="0"><startOverride/><lvl><start val="9"/></lvl></lvlOverride></num>
+              <num numId="4"><lvlOverride ilvl="1"><lvl><start val="6"/><numFmt val="decimal"/></lvl></lvlOverride></num>
+            </numbering>
+        """.trimIndent()
+        val source = docxWithDocumentXml(document, numbering)
+
+        assertEquals(
+            "1. Invalid start\n\n4. Level start\n\n1. Missing start\n\n6. Nested level\n",
+            ApiFormatFix.formatContent(context, source, "docx", "md").toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
     fun docxHeadingOverflowHasContextAndPreservesItsCause() {
         val context = RuntimeEnvironment.getApplication()
         fun heading(style: String): ByteArray = docxWithDocumentXml(
@@ -1536,6 +1603,31 @@ class ApiFormatFixTest {
         } catch (error: IllegalArgumentException) {
             assertTrue(error.message!!.contains("six-digit hexadecimal"))
         }
+    }
+
+    @Test
+    fun customTemplateRejectsUnsafeFontsAndInvalidSizes() {
+        val valid = FormatTemplate("custom", "Georgia", 12f, 18f, "navy")
+        val cases = listOf(
+            valid.copy(fontFamily = "Georgia; color: red") to "Invalid font family.",
+            valid.copy(fontSizePt = Float.NaN) to "Font size must be a positive finite number.",
+            valid.copy(fontSizePt = 0f) to "Font size must be a positive finite number.",
+            valid.copy(headingSizePt = Float.POSITIVE_INFINITY) to "Heading size must be a positive finite number.",
+            valid.copy(headingSizePt = -1f) to "Heading size must be a positive finite number.",
+            valid.copy(colorScheme = "missing") to "Unknown color scheme 'missing'.",
+        )
+
+        for ((template, message) in cases) {
+            val error = assertThrows(InvalidOptionException::class.java) {
+                ApiFormatFix.formatText("Text", "md", "html", template)
+            }
+            assertTrue(error.message.orEmpty().startsWith(message))
+        }
+        val unknownScheme = assertThrows(InvalidOptionException::class.java) {
+            ApiFormatFix.formatText("Text", "md", "html", preset = "formal", colorScheme = "missing")
+        }
+        assertTrue(unknownScheme.message.orEmpty().startsWith("Unknown color scheme 'missing'."))
+        assertTrue("Georgia" in ApiFormatFix.formatText("Text", "md", "html", valid))
     }
 
     private fun docxWithDocumentXml(xml: String, numberingXml: String? = null): ByteArray =

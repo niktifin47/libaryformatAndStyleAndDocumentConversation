@@ -491,6 +491,28 @@ existing coverage gate also passed. The report measured 1197/1291 lines,
 772/964 branches and 68/68 color branches. No device run was performed. This is
 a small manual pilot, not a new CI gate.
 
+### U08 Android coverage ratchet
+
+On Windows, clean main `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e` passed
+91 Android unit tests with no failures, errors or skips. The report measured
+1197/1291 lines, 772/964 branches and 68/68 color branches. With the U08
+tests, 94 passed with no failures, errors or skips; the report measured
+1217/1291 lines, 822/964 branches and 68/68 color branches. Assembly, lint
+and the updated coverage gate passed. Runs used JDK 17.0.12, SDK 35 revision
+2, Build Tools 35.0.0, Gradle 9.9.4 and JaCoCo 0.8.12. This is Robolectric
+evidence, not a device run.
+
+The Android gate now requires at least the unrounded main line baseline
+1197/1291, 85% of branches and all color branches. It rejects missing, empty
+or ambiguous counters. The new conversion tests exercise DOCX numbering
+fallbacks and overrides, and reject unsafe or invalid custom styles. As a
+controlled check, replacing `override.kind ?: base.kind` with `base.kind`
+made `docxNumberingHandlesUnqualifiedAttributesAndInvalidLevels` fail; the
+production expression was restored before the complete test run. The baseline
+was a forced run and the updated run was incremental, so their wall times are
+not a performance comparison. Use the Android commands in the baseline section
+to reproduce the measurements.
+
 ### U09 seeded regression evidence
 
 On Windows, clean main `1a317fd4d5333c340689c9cac14bd305bbe98ffd` passed
