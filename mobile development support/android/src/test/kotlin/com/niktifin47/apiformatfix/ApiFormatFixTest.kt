@@ -16,6 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
@@ -937,7 +938,7 @@ class ApiFormatFixTest {
         }
 
     @Test
-    fun malformedDocumentsHaveFormatDiagnostics() {
+    fun malformedDocumentsHaveFormatDiagnosticsAndPreserveCauses() {
         val context = RuntimeEnvironment.getApplication()
         val docxError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(
@@ -948,19 +949,25 @@ class ApiFormatFixTest {
             )
         }
         assertTrue(docxError.message!!.contains("Could not read DOCX document"))
-        assertThrows(DocumentParseException::class.java) {
+        assertTrue(docxError.cause is org.xmlpull.v1.XmlPullParserException)
+
+        val invalidZipError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(context, "not a zip".toByteArray(), "docx", "md")
         }
+        assertTrue(invalidZipError.message!!.contains("Could not read DOCX document"))
+        assertTrue(invalidZipError.cause is IOException)
 
         val pdfError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(context, "not a PDF".toByteArray(), "pdf", "md")
         }
         assertTrue(pdfError.message!!.contains("Could not read PDF document"))
+        assertTrue(pdfError.cause is IOException)
 
         val truncatedPdfError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(context, "%PDF-1.7\n".toByteArray(), "pdf", "md")
         }
         assertTrue(truncatedPdfError.message!!.contains("Could not read PDF document"))
+        assertTrue(truncatedPdfError.cause is IOException)
     }
 
     @Test
