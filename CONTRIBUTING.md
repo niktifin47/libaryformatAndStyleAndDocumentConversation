@@ -537,6 +537,48 @@ from `mobile development support`, run this twice with JDK 17 and
 
 The test does not prove independence from every possible ordering or platform.
 
+### U10 coverage and regression audit
+
+On 2026-12-29, the clean U01 baseline `42cfc87080fbf58412b4573faee9de0582b88a27`
+and clean main `53fd3039a82b4f342adc966c74f4bcce37ac5439` were measured
+sequentially on the same Windows host using the U01 procedure above. Both used
+Oracle JDK 17.0.12+8, Android SDK 35 revision 2, Build Tools 35.0.0, and
+JaCoCo 0.8.12. The baseline uses its Gradle 9.9.3 wrapper; main uses 9.9.4.
+Dependencies were cached, the build cache was disabled, and each run used a
+fresh single-use daemon.
+
+| Revision | Lines covered / total | Branches covered / total | Tests / failures / errors / skips | Clean wall seconds | Forced warm wall seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| U01 baseline | 1022/1137 | 679/882 | 47 / 0 / 0 / 0 | 23.571 | 28.282 |
+| Main after U08 | 1214/1291 | 828/964 | 94 / 0 / 0 / 0 | 22.994 | 20.973 |
+
+Both runs at each revision produced identical counters and test totals. The
+test suite, production code, denominators, and Gradle wrapper changed between
+revisions, so the ratios and single timings are not isolated effects of the
+new tests or a performance benchmark. The timings are single observations on
+a shared host, not evidence of a repeatable speedup. These are JVM/Robolectric,
+not device, results.
+
+The [first Android batch](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/389)
+reproduced and fixed oversized DOCX heading identifiers leaking numeric
+errors, loss of list numbering during cleanup, and invalid XML output.
+The [PDF layout fix](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/438)
+addressed long plain and bold tokens extending beyond page margins. Later
+focused tests cover [parser error contracts](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/436),
+[Markdown transitions](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/437),
+[color invariants](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/441),
+[seeded conversion ordering](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/451),
+and [DOCX numbering and the U08 gates](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/455).
+The U07 and U08 seeded mutations described above demonstrate assertion
+sensitivity; they are not claims that those mutations were production defects.
+
+The net diff from the U01 baseline through the U08 merge
+`3536b4e1cbef6259da4ca370157d14edc66fb397` adds no Android production coverage
+exclusions or test skip directives in the Android build, tests, coverage gate,
+or CI workflow. Both measured revisions had zero failed, errored, or skipped
+Android tests. This comparison does not establish that every intermediate run
+passed or that all possible regressions are covered.
+
 ### X08 plain-JVM test pilot
 
 On Windows, starting at clean main `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e`,
