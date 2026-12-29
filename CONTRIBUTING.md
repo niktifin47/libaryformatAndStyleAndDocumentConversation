@@ -569,6 +569,46 @@ python ..\scripts\check_coverage.py android android\build\reports\coverage\test\
 The pilot was authorized independently of X07; performance and flake budgets
 remain unagreed and require their own representative measurements and decision.
 
+### X09 local configuration-cache pilot
+
+For repeated local Android checks, the existing Gradle build cache can be
+combined with the opt-in configuration cache. From `mobile development support`,
+using JDK 17 and the installed SDK, run:
+
+```powershell
+$log = Join-Path $env:TEMP ("api-format-fix-android-" + [guid]::NewGuid() + ".log")
+.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:assembleRelease :android:lintDebug :android:createDebugUnitTestCoverageReport --no-daemon --build-cache --configuration-cache --continue --console=plain 2>&1 | Tee-Object -FilePath $log
+if ($LASTEXITCODE -ne 0) { throw "Gradle failed; see $log" }
+python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml
+if ($LASTEXITCODE -ne 0) { throw "Coverage verification failed; see $log" }
+```
+
+The first invocation stores the configuration; reuse requires the same task
+request and valid configuration inputs. Up-to-date or cached test results are
+not a fresh test execution. To force both, place `--rerun` immediately after
+`:android:testDebugUnitTest` and after `:android:createDebugUnitTestCoverageReport`.
+The unique log preserves Gradle diagnostics on failure. This is an opt-in local
+strategy; it does not change CI or claim a CI speedup.
+
+On Windows at clean main `53fd3039a82b4f342adc966c74f4bcce37ac5439`, using JDK
+17.0.12, SDK 35 revision 2, Build Tools 35.0.0, Gradle 9.9.4 and JaCoCo 0.8.12,
+three warm no-change runs without configuration caching took 8.229, 8.209 and
+7.720 seconds; three with an existing configuration entry took 6.170, 6.426 and
+5.597 seconds. The medians differ by 2.039 seconds. These were up-to-date
+checks, not full test runtimes, on a shared host without an exclusive
+reservation; the small sample is not a performance budget. Creating the first
+configuration entry took 8.792 seconds.
+
+With module outputs cleaned but the Gradle build cache retained, one run took
+11.001 seconds without configuration caching and 8.284 seconds with an
+existing configuration entry; both restored tests from the build cache. A
+temporary whitespace-only edit to `test-fixtures/oklch.json` reran the tests
+and regenerated the coverage report with configuration-cache reuse. Clean and
+changed-fixture runs retained the same 94 test-case names, with no failures,
+errors or skips, and 1214/1291 lines, 828/964 branches and 68/68 color branches.
+The fixture edit was restored. Neither production exclusions nor CI failure
+logging changed.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
