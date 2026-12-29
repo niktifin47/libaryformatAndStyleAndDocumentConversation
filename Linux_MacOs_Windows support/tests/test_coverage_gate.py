@@ -68,8 +68,8 @@ def node_report(color_covered: int = 10) -> str:
 def android_report(
     color_covered: int = 10,
     *,
-    lines: tuple[int, int] = (10, 0),
-    branches: tuple[int, int] = (10, 0),
+lines: tuple[int, int] = (1197, 94),
+    branches: tuple[int, int] = (772, 192),
 ) -> str:
     return (
         "<report><package><sourcefile name='OklchColor.kt'>"
