@@ -398,6 +398,29 @@ and H01/H04 (#147/#150) in the workflow pinning and permission tests in
 These support the roadmap statements without claiming that every feature or
 historical issue was reverified.
 
+**T02 closed-issue recheck, 2026-12-29.** Against main revision
+`8dce1d807909da56b124b78f1dfb35bc21b0cc59`, GitHub reported each issue
+below closed as completed. The review compared issue scope with current source,
+tests, and documentation rather than relying on PR descriptions:
+
+| Closed issues | Merged-code evidence | Boundary of the check |
+| --- | --- | --- |
+| [#99](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/99), [#100](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/100) | [`errors.py`](../Linux_MacOs_Windows%20support/src/api_format_fix/errors.py) defines the common base and a `ValueError`-compatible unsupported-format error; [`renderer.py`](../Linux_MacOs_Windows%20support/src/api_format_fix/renderer.py) raises it for unsupported formats. | The selected tests check built-in compatibility and unsupported or missing input/output extensions; they do not prove every error path or cross-platform parity. |
+| [#121](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/121), [#122](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/122) | The Python DOCX reader iterates table rows and cells; the [fidelity matrix](../README.md#conversion-fidelity-matrix) documents extracted cell text and omitted images. | The selected tests exercise a two-by-two table and image alt-text omission, not full table layout or all nested structures. |
+| [#147](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/147), [#150](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/150) | The [release build workflow](../.github/workflows/release.yml) has read-only contents permission; the [workflow tests](../Linux_MacOs_Windows%20support/tests/test_coverage_gate.py) check external action pins and release-job permission assignments. | These static checks do not prove action provenance or successful registry publication. |
+
+From `Linux_MacOs_Windows support`, the following six tests passed on Windows
+at that revision:
+
+```powershell
+python -m pytest -q tests\test_renderer.py::test_public_errors_have_shared_base_and_preserve_builtin_compatibility tests\test_renderer.py::test_unsupported_formats_fail_explicitly_for_in_memory_and_files tests\test_docx_tables.py tests\test_docx_content_omissions.py tests\test_coverage_gate.py::test_external_uses_are_pinned_and_checkout_is_consistent tests\test_coverage_gate.py::test_release_artifact_permissions_are_scoped_to_publishing_jobs
+```
+
+Decision: retain the sampled closure statuses; no discrepancy in these
+specific claims warrants a follow-up change. This is not an audit of every
+closed issue, every acceptance criterion, historical validation, or deployed
+release. Do not infer completion of other issues from this sample.
+
 **T06 — release boundary.** GitHub's latest release at review time was
 [`v0.3.0`](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/tag/v0.3.0),
 published 2026-12-09; this checkout contains later work. For example, Android
