@@ -881,6 +881,10 @@ python -m pytest tests/test_coverage_gate.py -k "shell_interpolation or automati
 
 ## Automated project progress
 
+For manual completion decisions, use the
+[completion evidence standard](docs/OBJECTIVES_I_T.md#completion-evidence-standard);
+the automated counts below do not verify acceptance criteria.
+
 The weekly summary counts only issues with GitHub `state_reason=completed` as
 complete. Issues closed as `not_planned`, or with missing or unrecognized
 closure reasons, are reported separately but remain in the task denominator

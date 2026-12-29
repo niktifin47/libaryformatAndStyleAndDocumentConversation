@@ -2,6 +2,12 @@
 
 API Format Fix is a cross-platform document conversion and restyling toolkit for Python, Node.js/TypeScript, and Android/Kotlin. It extracts usable text and document structure, applies reusable visual styles, and converts between Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF. Format availability varies by platform; the current capability matrix below lists each implementation's support.
 
+This README describes the current checkout, not necessarily a published
+package. At the 2026-12-29 review, the latest GitHub release was `v0.3.0`;
+later changes can share that version number without being in the release. See the
+[release-boundary review](docs/OBJECTIVES_I_T.md#t06-release-boundary-review-2026-12-29)
+before relying on checkout behavior in an installed package.
+
 ## Feature overview
 
 - **Document conversion:** file and in-memory conversion through Python and TypeScript APIs, Kotlin/Android overloads, and Python/Node.js CLIs.
