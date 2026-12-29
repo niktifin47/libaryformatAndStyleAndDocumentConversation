@@ -324,6 +324,33 @@ Changes to existing GitHub resources require approval.
 11. Propose, but do not automatically apply, milestone status changes.
 12. Review priorities quarterly or when significant consumer evidence changes.
 
+### Objective T evidence index, 2026-12-29
+
+At main revision `2dc4a1446e005cf881c92c92228043bf262e78cf`, GitHub
+reported all twelve task issues closed as completed and the following
+associated PRs merged into `main`. The dated reviews below retain their
+individual scope, evidence, validation and limitations.
+
+| Task | Issue | Merged evidence |
+| --- | --- | --- |
+| T01 | [#329](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/329) | [#430](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/430) |
+| T02 | [#330](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/330) | [#447](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/447) |
+| T03 | [#331](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/331) | [#440](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/440) |
+| T04 | [#332](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/332) | [#439](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/439) |
+| T05 | [#333](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/333) | [#445](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/445) |
+| T06 | [#334](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/334) | [#446](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/446) |
+| T07 | [#335](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/335) | [#443](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/443) |
+| T08 | [#336](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/336) | [#442](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/442) |
+| T09 | [#337](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/337) | [#431](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/431) |
+| T10 | [#338](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/338) | [#448](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/448) |
+| T11 | [#339](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/339) | [#450](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/450) |
+| T12 | [#340](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/340) | [#452](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/452) |
+
+These are bounded reviews, not proof that every historical issue was audited,
+that proposed milestone changes were applied, or that representative-device
+PDF evidence exists. Inventories and release status can change; T12's periodic
+review remains ongoing.
+
 ### Governance review, 2026-12-23
 
 The code review used commit `fb32a658269c0d3df00e4a23aa3dfd2c20b70290`;
