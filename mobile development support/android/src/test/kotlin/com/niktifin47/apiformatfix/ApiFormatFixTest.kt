@@ -5,6 +5,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -33,6 +34,18 @@ import java.util.zip.CRC32
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ApiFormatFixTest {
+    private class PositionCollectingStripper : PDFTextStripper() {
+        val positions = mutableListOf<TextPosition>()
+
+        @Throws(IOException::class)
+        override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+            if (textPositions != null) {
+                positions.addAll(textPositions)
+            }
+            super.writeString(text, textPositions)
+        }
+    }
+
     @Test
     fun formatCapabilitiesDescribeAndroidInputAndOutputFormats() {
         val capabilities = ApiFormatFix.getFormatCapabilities()
@@ -52,6 +65,45 @@ class ApiFormatFixTest {
         assertThrows(UnsupportedOperationException::class.java) {
             (capabilities as MutableMap)[".custom"] =
                 FormatCapability(".custom", canRead = true, canWrite = true)
+        }
+    }
+
+    @Test
+    fun pdfLayoutWrapsLongTokensAndKeepsGlyphsWithinMargins() {
+        val context = RuntimeEnvironment.getApplication()
+        val longPlain = "A".repeat(220)
+        val longBold = "**${"B".repeat(220)}**"
+        val manyRows = (1..120).joinToString("\n") { "Row $it ${"x".repeat(40)}" }
+        val source = listOf(
+            "# Layout",
+            "",
+            longPlain,
+            longBold,
+            "Line before newline",
+            "    indented follow-up",
+            manyRows,
+        ).joinToString("\n")
+
+        val pdf = ApiFormatFix.formatContent(context, source, "md", "pdf")
+
+        PDDocument.load(ByteArrayInputStream(pdf)).use { document ->
+            val stripper = PositionCollectingStripper()
+            val extracted = stripper.getText(document)
+            val flattened = extracted.replace("\n", "")
+            val rightMargin = document.getPage(0).mediaBox.width - 54f + 0.5f
+
+            assertTrue(document.numberOfPages > 1)
+            assertTrue(flattened.count { it == 'A' } >= 220)
+            assertTrue(flattened.count { it == 'B' } >= 220)
+            assertTrue(extracted.contains("Line before newline"))
+            assertTrue(extracted.contains("indented"))
+
+            for (position in stripper.positions) {
+                if (!position.unicode.isNullOrBlank()) {
+                    assertTrue(position.xDirAdj >= 52f)
+                    assertTrue(position.xDirAdj + position.widthDirAdj <= rightMargin)
+                }
+            }
         }
     }
 
