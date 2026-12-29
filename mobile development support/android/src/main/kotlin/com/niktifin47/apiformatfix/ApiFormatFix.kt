@@ -1856,73 +1856,76 @@ $headings
         size: Float,
         maxWidth: Float,
     ): List<List<InlineSpan>> {
-        val words = mutableListOf<List<InlineSpan>>()
-        var word = mutableListOf<InlineSpan>()
-        val part = StringBuilder()
-        var partStrong = false
-        fun flushPart() {
-            if (part.isNotEmpty()) {
-                word += InlineSpan(part.toString(), partStrong)
-                part.setLength(0)
-            }
-        }
-        fun flushWord() {
-            flushPart()
-            if (word.isNotEmpty()) {
-                words += word
-                word = mutableListOf()
-            }
-        }
-        for (span in spans) {
-            for (character in span.text) {
-                if (character.isWhitespace()) {
-                    flushWord()
-                } else {
-                    if (part.isNotEmpty() && partStrong != span.strong) flushPart()
-                    partStrong = span.strong
-                    part.append(character)
-                }
-            }
-        }
-        flushWord()
         val lines = mutableListOf<List<InlineSpan>>()
         var line = mutableListOf<InlineSpan>()
         var width = 0f
-        val spaceWidth = normal.getStringWidth(" ") * size / 1000f
-        for (parts in words) {
-            val wordWidth = parts.sumOf {
-                (if (it.strong) bold else normal).getStringWidth(it.text).toDouble()
-            }.toFloat() * size / 1000f
-            if (line.isNotEmpty() && width + spaceWidth + wordWidth > maxWidth) {
-                lines += line
-                line = mutableListOf()
-                width = 0f
+        var wrappedLineStart = false
+        var lineHasWhitespace = false
+        var tokenLength = 0
+
+        fun appendText(text: String, strong: Boolean) {
+            if (text.isEmpty()) return
+            val last = line.lastOrNull()
+            if (last != null && last.strong == strong) {
+                line[line.lastIndex] = InlineSpan(last.text + text, strong)
+            } else {
+                line += InlineSpan(text, strong)
             }
-            if (line.isNotEmpty()) {
-                line += InlineSpan(" ", false)
-                width += spaceWidth
-            }
-            line.addAll(parts)
-            width += wordWidth
         }
-        if (line.isNotEmpty()) lines += line
-        return lines.ifEmpty { listOf(listOf(InlineSpan("", false))) }
+
+        fun pushLine() {
+            lines += line.ifEmpty { listOf(InlineSpan("", false)) }
+            line = mutableListOf()
+            width = 0f
+            wrappedLineStart = false
+            lineHasWhitespace = false
+            tokenLength = 0
+        }
+
+        for (span in spans) {
+            val font = if (span.strong) bold else normal
+            for (character in span.text) {
+                if (character == '\n') {
+                    pushLine()
+                    continue
+                }
+                if (wrappedLineStart && character == ' ') {
+                    continue
+                }
+                val chunk = character.toString()
+                val chunkWidth = font.getStringWidth(chunk) * size / 1000f
+                if (line.isNotEmpty() && width + chunkWidth > maxWidth) {
+                    val allowShortTokenOverflow = !lineHasWhitespace && tokenLength in 1..31 && character != ' '
+                    if (!allowShortTokenOverflow) {
+                        pushLine()
+                        wrappedLineStart = true
+                        if (character == ' ') {
+                            continue
+                        }
+                    }
+                }
+                appendText(chunk, span.strong)
+                width += chunkWidth
+                if (character == ' ') {
+                    lineHasWhitespace = true
+                    tokenLength = 0
+                } else {
+                    tokenLength += 1
+                    wrappedLineStart = false
+                }
+            }
+        }
+        if (line.isNotEmpty()) {
+            lines += line
+        } else if (lines.isEmpty()) {
+            lines += listOf(InlineSpan("", false))
+        }
+        return lines
     }
 
     private fun wrapText(text: String, font: PDType1Font, size: Float, maxWidth: Float): List<String> {
-        val lines = mutableListOf<String>()
-        var line = ""
-        for (word in text.split(Regex("\\s+"))) {
-            val candidate = if (line.isEmpty()) word else "$line $word"
-            if (line.isNotEmpty() && font.getStringWidth(candidate) * size / 1000f > maxWidth) {
-                lines += line
-                line = word
-            } else {
-                line = candidate
-            }
-        }
-        if (line.isNotEmpty()) lines += line
-        return lines.ifEmpty { listOf("") }
+        return wrapStyledText(listOf(InlineSpan(text, false)), font, font, size, maxWidth)
+            .map { spans -> spans.joinToString(separator = "") { it.text } }
     }
 
     private fun xmlEscape(value: String): String = value
