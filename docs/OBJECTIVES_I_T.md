@@ -385,6 +385,47 @@ Zero open items does not prove completion, particularly when an item was closed
 as not planned. If the API request fails or access is incomplete, do not treat
 partial output as a complete inventory. No milestone state was changed.
 
+**T11 status proposals, 2026-12-29.** At approximately 16:09 UTC, a
+paginated REST inventory returned 287 milestones: 158 open and 129 closed.
+Of the open milestones, 145 had no open items and at least one closed item;
+13 had open items. These counts include pull requests and can change during
+pagination. This review used `6b26751ff4663a25b264188e0b980911a6b4b0f4`
+for repository evidence and did not verify every milestone.
+
+- **Propose closing [T03 milestone 244](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/244),
+  subject to owner review.** Its sole item, #331, was closed as completed.
+  The merged [T03 inventory](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/blob/6b26751ff4663a25b264188e0b980911a6b4b0f4/docs/OBJECTIVES_I_T.md#L365-L387)
+  records the candidate list, reproduction command, counter and failure
+  boundaries, and a decision to defer individual closures. No implementation
+  changed, so implementation-specific tests did not apply. PR #440 reports
+  Ruff, pytest, and build passing, with one Windows ACL test skipped; this
+  review did not rerun those historical checks.
+- **Keep [T11 milestone 252](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/252)
+  open for now:** its sole item #339 was still open at this snapshot. Review
+  the merged evidence and current membership before any later decision.
+- **Defer [milestone 1](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/1)
+  and [D10 milestone 44](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/44):**
+  neither had open items, but this review did not map every acceptance
+  criterion to validated evidence. The earlier D10 proposal is not an
+  authorization or a substitute for that review; #92's completed state does
+  not establish physical-device PDF bounds.
+
+Reproduce the snapshot counts with the paginated all-state milestone command
+in the governance review above. Use the filtered T03 command for the candidate
+list, and inspect each candidate's complete membership, including pull requests:
+
+```sh
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=all&milestone=244&per_page=100'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/milestones/244'
+```
+
+Replace `244` with the milestone being reviewed. Check closure reasons and
+the completion evidence standard below; a `not_planned` or unknown closure,
+an open item, incomplete API output, or missing acceptance evidence prevents
+an automatic completion recommendation. Empty milestones likewise require a
+scope decision, even though none were observed in this snapshot. These are
+proposals only: no milestone state was changed.
+
 **T02 and T05 — merged-code sampling.** The closed E-H trackers are #98,
 #114, #130 and #146. This is a representative check, not an independent audit
 of every closed issue: E01/E02 (#99/#100) are reflected in
