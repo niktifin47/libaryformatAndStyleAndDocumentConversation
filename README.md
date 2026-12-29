@@ -186,7 +186,10 @@ When converting non-Markdown input to Markdown, punctuation that could be interp
 
 HTML, reStructuredText, and TeX readers extract common visible text and headings; they do not preserve layout or every markup construct. Python and npm HTML readers decode character references and omit `<head>`, `<script>`, `<style>`, `<template>`, and comments. Android does not read HTML input.
 
-RTF and ODT readers preserve extracted text only. RTF honors supported ANSI code pages, falls back to Windows-1252 for unknown declarations, and tolerates malformed legacy byte sequences.
+RTF readers preserve extracted text only. ODT readers also recognize headings,
+but do not preserve source layout. RTF honors supported ANSI code pages, falls
+back to Windows-1252 for unknown declarations, and tolerates malformed legacy
+byte sequences.
 
 DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, table layout, images, embedded content, or advanced formatting. DOCX table cell text is extracted in row order as separate paragraphs. Embedded images and their alt text are omitted. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops. Android PDF output wraps long tokens at character boundaries to keep glyphs inside page margins, preserving explicit newline boundaries and indentation text.
 

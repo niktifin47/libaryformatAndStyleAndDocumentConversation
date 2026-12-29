@@ -362,6 +362,29 @@ Milestone counters include pull requests, so inspect their membership before
 interpreting changes. This is a status check, not a new verification of every
 closed issue's acceptance criteria or authorization to close milestones.
 
+**T03 inventory refresh, 2026-12-29.** At approximately 15:44 UTC, the
+repository had 287 milestones, of which 161 were open. The 140 open milestones
+with zero open items were numbered 1-24, 35-79, 95-133, 146-157, 217,
+236-240, 242, 254-255, 264-266, and 279-286. These are candidates for human
+review, not a recommendation to close them. The snapshot can change as issues,
+pull requests, or milestones change.
+
+To reproduce the candidate list, including titles and links, request every page:
+
+```sh
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/milestones?state=open&per_page=100' \
+  --jq '.[] | select(.open_issues == 0) | {number, title, open_issues, closed_issues, html_url}'
+```
+
+An open milestone with no open items is included, whether it has closed items
+or none; a closed milestone or one with an open item is not. GitHub's counters
+include pull requests as well as issues.
+For each candidate, inspect its linked issues and pull requests, closure
+reasons, merged changes, and acceptance evidence before proposing a disposition.
+Zero open items does not prove completion, particularly when an item was closed
+as not planned. If the API request fails or access is incomplete, do not treat
+partial output as a complete inventory. No milestone state was changed.
+
 **T02 and T05 — merged-code sampling.** The closed E-H trackers are #98,
 #114, #130 and #146. This is a representative check, not an independent audit
 of every closed issue: E01/E02 (#99/#100) are reflected in
@@ -403,6 +426,39 @@ describes extraction rather than layout preservation. The
 typed-error and boundary tests, including per-part versus archive-total limits.
 This is sampled evidence, not proof for every input/output pair or an assurance
 that parser startup is bounded.
+
+**T08 fixture review, 2026-12-29.** Against main revision
+`a6ca0cea9c11844d1bbde3ecfb5706f168b0ad80`, the
+[extraction fixtures](../test-fixtures/extraction-fidelity.json) and their
+[Python](../Linux_MacOs_Windows%20support/tests/test_renderer.py),
+[npm](../npm%20package/test/formats.test.ts), and
+[Android](../mobile%20development%20support/android/src/test/kotlin/com/niktifin47/apiformatfix/CrossPlatformContractTest.kt)
+tests support the README's sampled DOCX and PDF extraction boundaries; Python
+and npm also exercise its ODT whitespace and RTF Unicode examples. The shared
+contract samples malformed UTF-8 and DOCX and the Android input exclusions;
+npm separately checks malformed ODT. Existing Python and npm ODT tests also
+show that headings are recognized, so the README's conflicting text-only
+description of ODT was corrected without changing conversion behavior.
+
+On Windows, the following focused commands passed after installing npm
+dependencies with `npm ci` and configuring the Android SDK. Run each from
+the indicated platform directory:
+
+```powershell
+# Linux_MacOs_Windows support
+python -m pytest -q tests\test_renderer.py -k 'extraction_fidelity or shared_malformed_inputs or extended_text_formats or rtf_and_odt_inputs or shared_capabilities'
+# npm package
+node --test --test-name-pattern='shared extraction fidelity fixtures|ODT input extracts headings|shared capabilities|malformed ODT' test\formats.test.ts
+# mobile development support
+.\gradlew.bat :android:testDebugUnitTest --tests 'com.niktifin47.apiformatfix.CrossPlatformContractTest'
+```
+
+The runs passed 9 Python cases, 7 npm tests including subtests, and 9 Android
+Robolectric tests. These fixtures do not cover every format pair, arbitrary
+documents, visual output, or physical-device behavior. The documented
+Python nested-table and tracked-insertion differences and PDF reading-order
+limitations remain; any compatibility-changing alignment requires separate
+evaluation rather than a silent change.
 
 **T10 and T12 — ongoing practice.** A completion decision must identify the
 issue and exact revision, acceptance criteria, code or documentation evidence,
