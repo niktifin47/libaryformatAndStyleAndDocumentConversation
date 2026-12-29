@@ -453,6 +453,44 @@ harmonization with `background = background` passed the seven existing
 production code passed all ten. For U07, include this mutation as a candidate
 alongside the separately scoped parsing-limit, escaping and error mutations.
 
+### U07 controlled mutation pilot
+
+At main `fee11a9a1896375abb430b056b959696f7c38017` on Windows with JDK
+17.0.12, SDK 35 and Gradle 9.9.4, four independently applied, non-equivalent
+mutations each failed their targeted test: one test run, one failure, no skips
+per mutation. They were restored after each run; no production changes or
+coverage exclusions are part of the pilot. The four targeted mutations are not
+a mutation score for the whole project. No equivalent or unreachable mutations
+were selected.
+
+| Production change applied alone | Failing test method |
+| --- | --- |
+| In `checkInputSize`, replace `size > maximum` with `size >= maximum`. | `ApiFormatFixTest.byteAndCodePointLimitsHandleUnicodeAndEmptyInput` |
+| In `inlineHtml`, replace `.replace("<", "&lt;")` with `.replace("<", "<")`. | `HtmlSnapshotTest.hostileTextRemainsTextInEveryHtmlBlock` |
+| In `formatContentWithStyle`, replace the unsupported-input `UnsupportedFormatException` with `InvalidOptionException`. | `CrossPlatformContractTest.unsupportedFormatsAndInvalidOptionsUseTypedCompatibleExceptions` |
+| In `OklchPalette.harmonize`, replace `background.harmonize(referenceHue, strength)` with `background`. | `OklchColorTest.harmonizingEveryChromaticRolePreservesTheSourcePaletteAndSnapshot` |
+
+To reproduce, use a separate clean checkout at the stated revision. From
+`mobile development support`, run each listed test before and after applying
+only its corresponding change, replacing `CLASS` and `METHOD` below. The
+unmodified test must pass and the mutated test must fail for the specified
+assertion, not a compilation or environment error. Restore the original code
+and confirm the checkout is clean before applying the next mutation.
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest --tests "com.niktifin47.apiformatfix.CLASS.METHOD" --no-daemon --console=plain
+```
+
+The limit mutation failed at the exact accepted input-byte boundary; the HTML
+mutation failed the escaped-body comparison; the error mutation failed the
+exception-type assertion; and the palette mutation failed the all-role
+comparison. The four mutated Gradle runs took 16, 13, 14 and 13 seconds,
+respectively, in that order. After restoration, the complete Android unit suite
+passed 90 tests with no failures, errors or skips; assembly, lint and the
+existing coverage gate also passed. The report measured 1197/1291 lines,
+772/964 branches and 68/68 color branches. No device run was performed. This is
+a small manual pilot, not a new CI gate.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
