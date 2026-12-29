@@ -555,9 +555,13 @@ the acceptance criteria were met:
 
 ```sh
 gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=open&per_page=100'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/185'
 gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/191'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/224'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/237'
 gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/375'
 gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/376'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/388'
 gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/latest'
 ```
 
