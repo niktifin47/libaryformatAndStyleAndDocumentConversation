@@ -7,8 +7,8 @@ reported complete; the evidence review below samples their merged code. The
 PDF investigation in
 [#92](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/92)
 and its parent [#82](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/82)
-are closed. Objective I continues related work, including the open
-representative-device investigation in #191.
+are closed. The representative-device investigation #191 was closed as not
+planned; related device evidence remains outstanding in #375 and #376.
 
 Priorities indicate relative consumer impact: P1 is recommended before P2.
 Within each objective, establish evidence before proposing a behavior change.
@@ -307,9 +307,9 @@ has not been established.
 
 ## Objective T: Project governance and documentation accuracy (P1)
 
-The project contains completed work, an open representative-device PDF
-investigation, and older milestones whose state may not reflect their issue
-status. Changes to existing GitHub resources require approval.
+The project contains completed work, outstanding representative-device PDF
+evidence, and older milestones whose state may not reflect their issue status.
+Changes to existing GitHub resources require approval.
 
 1. Inventory open objectives, issues, and repository milestones.
 2. Check closed issues against merged code, not PR descriptions alone.
@@ -585,6 +585,48 @@ evidence. Retain the existing P2 priorities for L and M pending new consumer
 evidence; documented fidelity and glyph limitations remain, but this review
 did not establish a new consumer-impact basis for reprioritizing them. No
 priority change is recommended solely from issue or milestone counts.
+
+### T12 priority review, 2026-12-29
+
+This review used main revision `fee11a9a1896375abb430b056b959696f7c38017` and
+GitHub issue and release metadata at approximately 16:11 UTC. The snapshot can
+change. The following commands reproduce the metadata lookup; inspect issue
+bodies and linked evidence as well, because state alone does not prove that
+the acceptance criteria were met:
+
+```sh
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=open&per_page=100'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/185'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/191'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/224'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/237'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/375'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/376'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/388'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/latest'
+```
+
+- **Device confidence:** #191 was closed as not planned, not completed, and
+  #185 is closed. The [PDF measurements](SECURITY.md#pdf-isolation-example)
+  do not establish physical-device safety. Retain the P1 recommendation for
+  open #375 and #376; #376 depends on #375, and #375 requires agreed device
+  images and a runtime budget. Emulator evidence is not physical-device proof.
+- **Fidelity and fonts:** retain P2 for L and M. Their trackers #224 and #237
+  are closed, but the documented [extraction](../README.md) and
+  [font limitations](#objective-m-international-text-and-pdf-fonts-p2) remain.
+  The reviewed evidence did not establish a new consumer-impact basis for
+  reprioritizing them; it is not an exhaustive survey of consumer demand.
+- **Release:** #388 remains open and requires separate approval of the exact
+  commit, versions and registries before publication. GitHub's latest release
+  was v0.3.0; this is not evidence that a coordinated Maven and PyPI release
+  or clean-consumer verification occurred.
+
+Decision: recommend no priority changes from this bounded review and do not
+change issue, project, milestone or release state as a result. Review again by
+2027-03-29, or sooner if substantial consumer evidence changes. No automated
+review is scheduled; the owner must arrange it. This review checks public
+repository metadata and existing documentation, not private feedback or every
+historical discussion, and does not add device or release measurements.
 
 ### Completion evidence standard
 

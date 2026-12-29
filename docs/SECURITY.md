@@ -520,7 +520,7 @@ parser defaults, resource-limit semantics, or public compatibility:
 | Input, page, and text limits accepted exact boundaries and rejected one-below boundaries | Preserve the documented limit behavior and option names |
 | Page limits run after parser/page-tree load; text limits run during or after page materialization | Keep documenting the parser-startup allocation gap; do not describe these options as a sandbox |
 | Memory metrics differed by runtime and included worker/device setup to different degrees | Do not compare them as a common bound or derive new defaults from them |
-| Android has emulator evidence but no representative physical-device runs | Keep #191 open; do not generalize emulator PSS to real-device safety |
+| Android has emulator evidence but no representative physical-device runs | Do not generalize emulator PSS to real-device safety; #191 was later closed as not planned |
 | Isolation controls terminated a timed-out worker and rejected an over-limit allocation | Treat process/container isolation as the required hostile-input boundary |
 
 A targeted production fix should be proposed only if later evidence records a
@@ -538,9 +538,9 @@ Reconciliation for the related trackers:
 - **#82 / Objective D:** the tracker and its D01-D15 issues are closed.
   Their repository milestones were still open with no open issues when checked
   on 2026-12-23; their status requires separate human review and approval.
-- **#185 / Objective I:** #191 is the only remaining implementation gap after
-  #197; keep the tracker open until representative Android evidence is
-  available or the objective is intentionally replanned.
+- **#185 / Objective I:** the tracker is closed, and #191 was closed as not
+  planned without representative Android evidence. Related device work remains
+  open in #375 and #376; closure does not establish physical-device safety.
 
 For genuinely hostile PDFs, execute the conversion in a disposable, offline
 container whose image already has pinned package versions and its PDF extra
