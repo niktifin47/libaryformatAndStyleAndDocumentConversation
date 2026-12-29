@@ -642,7 +642,7 @@ using JDK 17 and the installed SDK, run:
 $log = Join-Path $env:TEMP ("api-format-fix-android-" + [guid]::NewGuid() + ".log")
 .\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:assembleRelease :android:lintDebug :android:createDebugUnitTestCoverageReport --no-daemon --build-cache --configuration-cache --continue --console=plain 2>&1 | Tee-Object -FilePath $log
 if ($LASTEXITCODE -ne 0) { throw "Gradle failed; see $log" }
-python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml
+python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml 2>&1 | Tee-Object -FilePath $log -Append
 if ($LASTEXITCODE -ne 0) { throw "Coverage verification failed; see $log" }
 ```
 
@@ -650,8 +650,8 @@ The first invocation stores the configuration; reuse requires the same task
 request and valid configuration inputs. Up-to-date or cached test results are
 not a fresh test execution. To force both, place `--rerun` immediately after
 `:android:testDebugUnitTest` and after `:android:createDebugUnitTestCoverageReport`.
-The unique log preserves Gradle diagnostics on failure. This is an opt-in local
-strategy; it does not change CI or claim a CI speedup.
+The unique log preserves Gradle and coverage-verifier diagnostics on failure.
+This is an opt-in local strategy; it does not change CI or claim a CI speedup.
 
 On Windows at clean main `53fd3039a82b4f342adc966c74f4bcce37ac5439`, using JDK
 17.0.12, SDK 35 revision 2, Build Tools 35.0.0, Gradle 9.9.4 and JaCoCo 0.8.12,
