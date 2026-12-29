@@ -236,6 +236,80 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun docxNumberingFallbacksAndOverridesPreserveListMeaning() {
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val document = """<w:document xmlns:w="$namespace"><w:body>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="-1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Default start</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Inherited format</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>Overridden bullet</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Override without base</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="ListNumber"/></w:pPr><w:r><w:t>Style fallback</w:t></w:r></w:p>
+        </w:body></w:document>"""
+        val numbering = """<w:numbering xmlns:w="$namespace">
+            <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="-1"><w:start w:val="-3"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+            <w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>
+            <w:num w:numId="3"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:lvl><w:numFmt w:val="bullet"/></w:lvl></w:lvlOverride></w:num>
+            <w:num w:numId="4"><w:lvlOverride w:ilvl="0"><w:lvl><w:start w:val="3"/><w:numFmt w:val="decimal"/></w:lvl></w:lvlOverride></w:num>
+        </w:numbering>"""
+        val source = docxWithDocumentXml(document, numbering)
+
+        assertEquals(
+            "1. Default start\n\n5. Inherited format\n\n- Overridden bullet\n\n3. Override without base\n\n1. Style fallback\n",
+            ApiFormatFix.formatContent(
+                RuntimeEnvironment.getApplication(), source, "docx", "md",
+            ).toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
+    fun docxUnqualifiedNumberingAttributesAndInvalidStartsUseDefaults() {
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val document = """<w:document xmlns:w="$namespace"><w:body>
+            <w:p><w:pPr><w:pStyle val="Heading2"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl val="bad"/><w:numId val="1"/></w:numPr></w:pPr><w:r><w:t>Default</w:t><w:br type="textWrapping"/><w:t>Line</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl val="0"/><w:numId val="2"/></w:numPr></w:pPr><w:r><w:t>Bad override start</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId val="3"/></w:numPr></w:pPr><w:r><w:t>Override format</w:t></w:r></w:p>
+        </w:body></w:document>"""
+        val numbering = """<w:numbering xmlns:w="$namespace">
+            <w:abstractNum abstractNumId="0"><w:lvl ilvl="bad"><w:start val="bad"/><w:numFmt val="decimal"/></w:lvl></w:abstractNum>
+            <w:num numId="1"><w:abstractNumId val="0"/></w:num>
+            <w:num numId="2"><w:abstractNumId val="0"/><w:lvlOverride ilvl="bad"><w:startOverride val="0"/></w:lvlOverride></w:num>
+            <w:num numId="3"><w:abstractNumId val="0"/><w:lvlOverride ilvl="0"><w:lvl ilvl="0"><w:start val="2"/><w:numFmt val="bullet"/></w:lvl></w:lvlOverride></w:num>
+        </w:numbering>"""
+
+        assertEquals(
+            "## Heading\n\n1. Default\nLine\n\n1. Bad override start\n\n- Override format\n",
+            ApiFormatFix.formatContent(
+                RuntimeEnvironment.getApplication(), docxWithDocumentXml(document, numbering), "docx", "md",
+            ).toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
+    fun docxMissingNumberingAttributesFallBackWithoutLosingText() {
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val document = """<w:document xmlns:w="$namespace"><w:body>
+            <w:p><w:pPr><w:pStyle/></w:pPr><w:r><w:t>Plain</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl/><w:numId/></w:numPr></w:pPr><w:r><w:t>Unresolved list</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Default override</w:t></w:r></w:p>
+        </w:body></w:document>"""
+        val numbering = """<w:numbering xmlns:w="$namespace">
+            <w:abstractNum><w:lvl><w:start/><w:numFmt/></w:lvl></w:abstractNum>
+            <w:num><w:abstractNumId/></w:num>
+            <w:abstractNum w:abstractNumId="0"><w:lvl><w:start w:val="7"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+            <w:num w:numId="4"><w:abstractNumId w:val="0"/><w:lvlOverride><w:startOverride/><w:lvl><w:start/><w:numFmt/></w:lvl></w:lvlOverride></w:num>
+        </w:numbering>"""
+
+        assertEquals(
+            "Plain\n\n- Unresolved list\n\n1. Default override\n",
+            ApiFormatFix.formatContent(
+                RuntimeEnvironment.getApplication(), docxWithDocumentXml(document, numbering), "docx", "md",
+            ).toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
     fun docxHeadingOverflowHasContextAndPreservesItsCause() {
         val context = RuntimeEnvironment.getApplication()
         fun heading(style: String): ByteArray = docxWithDocumentXml(

@@ -42,6 +42,19 @@ def run_gate(platform: str, report: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+def bash_executable() -> str:
+    bash = shutil.which("bash")
+    if bash is None and os.name == "nt":
+        git = shutil.which("git")
+        if git is not None:
+            git_bash = Path(git).resolve().parents[1] / "bin" / "bash.exe"
+            if git_bash.is_file():
+                bash = str(git_bash)
+    if bash is None:
+        pytest.skip("Bash is required to exercise workflow scripts.")
+    return bash
+
+
 def python_report(color_covered: int = 10) -> str:
     totals = {
         "covered_lines": 10,
@@ -97,6 +110,79 @@ def test_gate_rejects_missing_empty_and_below_baseline_reports(tmp_path):
     assert "below required minimum" in run_gate("python", report).stderr
     report.write_text(python_report().replace('"num_statements": 10', '"num_statements": 0'), encoding="utf-8")
     assert run_gate("python", report).returncode != 0
+
+
+@pytest.mark.parametrize(
+    ("lines", "branches", "color", "accepted"),
+    [
+        ((1197, 94), (85, 15), (10, 0), True),
+        ((1196, 95), (85, 15), (10, 0), False),
+        ((1197, 94), (8499999, 1500001), (10, 0), False),
+        ((1197, 94), (85, 15), (9, 1), False),
+    ],
+)
+def test_android_gate_enforces_exact_ratios(tmp_path, lines, branches, color, accepted):
+    report = tmp_path / "report.xml"
+    report.write_text(
+        "<report><package><sourcefile name='OklchColor.kt'>"
+        f"<counter type='BRANCH' covered='{color[0]}' missed='{color[1]}'/>"
+        "</sourcefile></package>"
+        f"<counter type='LINE' covered='{lines[0]}' missed='{lines[1]}'/>"
+        f"<counter type='BRANCH' covered='{branches[0]}' missed='{branches[1]}'/>"
+        "</report>",
+        encoding="utf-8",
+    )
+    assert (run_gate("android", report).returncode == 0) is accepted
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "",
+        "<counter type='{kind}' covered='0' missed='0'/>",
+        (
+            "<counter type='{kind}' covered='10' missed='0'/>"
+            "<counter type='{kind}' covered='10' missed='0'/>"
+        ),
+        "<counter type='{kind}' covered='10' missed='-1'/>",
+    ],
+)
+@pytest.mark.parametrize("kind", ["LINE", "BRANCH"])
+def test_android_gate_rejects_missing_empty_ambiguous_or_invalid_counts(tmp_path, kind, replacement):
+    report = tmp_path / "report.xml"
+    counter = f"<counter type='{kind}' covered='10' missed='0'/>"
+    before, after = android_report().rsplit(counter, 1)
+    report.write_text(
+        before + replacement.format(kind=kind) + after,
+        encoding="utf-8",
+    )
+    assert run_gate("android", report).returncode != 0
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "",
+        "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='0' missed='0'/></sourcefile>",
+        (
+            "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='10' missed='0'/></sourcefile>"
+            "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='10' missed='0'/></sourcefile>"
+        ),
+        (
+            "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='10' missed='0'/>"
+            "<counter type='BRANCH' covered='10' missed='0'/></sourcefile>"
+        ),
+    ],
+)
+def test_android_gate_rejects_missing_empty_or_ambiguous_color_coverage(tmp_path, source):
+    report = tmp_path / "report.xml"
+    report.write_text(
+        "<report><package>" + source + "</package>"
+        "<counter type='LINE' covered='10' missed='0'/>"
+        "<counter type='BRANCH' covered='10' missed='0'/></report>",
+        encoding="utf-8",
+    )
+    assert run_gate("android", report).returncode != 0
 
 
 @pytest.fixture
@@ -727,6 +813,54 @@ def test_java_kotlin_codeql_tracks_library_sources_not_release_workflows():
 
 
 @pytest.mark.parametrize(
+    ("pull_request", "force_all", "python", "android_code", "npm"),
+    [
+        ("true", "false", "false", "false", "false"),
+        ("true", "false", "true", "false", "false"),
+        ("true", "false", "false", "true", "false"),
+        ("true", "false", "false", "false", "true"),
+        ("false", "true", "false", "false", "false"),
+    ],
+)
+def test_codeql_pr_and_forced_scans_include_all_configurations(
+    tmp_path, pull_request, force_all, python, android_code, npm
+):
+    workflow = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "codeql.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    matrix_step = next(
+        step for step in workflow["jobs"]["changes"]["steps"] if step.get("id") == "matrix"
+    )
+    output = tmp_path / "output"
+    env = os.environ.copy()
+    env.update({
+        "PULL_REQUEST": pull_request,
+        "FORCE_ALL_LANGUAGES": force_all,
+        "SCHEDULED": "false",
+        "PYTHON": python,
+        "ANDROID_CODE": android_code,
+        "NPM": npm,
+        "GITHUB_OUTPUT": output.as_posix(),
+    })
+    result = subprocess.run(
+        [bash_executable(), "--noprofile", "--norc", "-e", "-c", matrix_step["run"]],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    assert values["has-languages"] == "true"
+    assert json.loads(values["matrix"]) == [
+        {"language": "python", "build-mode": "none"},
+        {"language": "java-kotlin", "build-mode": "manual"},
+        {"language": "javascript-typescript", "build-mode": "none"},
+    ]
+
+
+@pytest.mark.parametrize(
     ("changes", "results", "should_pass"),
     [
         pytest.param(
@@ -799,16 +933,6 @@ def test_java_kotlin_codeql_tracks_library_sources_not_release_workflows():
 def test_ci_status_requires_affected_jobs_to_succeed_and_unaffected_jobs_to_skip(
     tmp_path, changes, results, should_pass
 ):
-    bash = shutil.which("bash")
-    if bash is None and os.name == "nt":
-        git = shutil.which("git")
-        if git is not None:
-            git_bash = Path(git).resolve().parents[1] / "bin" / "bash.exe"
-            if git_bash.is_file():
-                bash = str(git_bash)
-    if bash is None:
-        pytest.skip("Bash is required to exercise the CI status script.")
-
     workflow = yaml.load(
         (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
@@ -849,7 +973,7 @@ def test_ci_status_requires_affected_jobs_to_succeed_and_unaffected_jobs_to_skip
     env.update(changes)
     env.update(results)
     result = subprocess.run(
-        [bash, "--noprofile", "--norc", "-e", "-c", job["steps"][0]["run"]],
+        [bash_executable(), "--noprofile", "--norc", "-e", "-c", job["steps"][0]["run"]],
         capture_output=True,
         text=True,
         check=False,
@@ -1047,6 +1171,20 @@ def test_ci_limits_hosted_runner_and_registry_flakes():
     assert "for attempt in 1 2 3 4" in script
     assert 'sleep "$((attempt * 10))"' in script
     assert "docker run --pull=never" in script
+
+
+def test_macos_python_timeouts_allow_diagnostics_and_all_versions():
+    workflow = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    job = workflow["jobs"]["test-macos"]
+    steps = [step for step in job["steps"] if step.get("uses") == "./.github/actions/test-python"]
+    assert {step["with"]["python-version"] for step in steps} == {"3.10", "3.11", "3.12", "3.13", "3.14"}
+    timeouts = [int(step["timeout-minutes"]) for step in steps]
+    assert len(steps) == 5
+    assert all(timeout >= 5 for timeout in timeouts)
+    assert int(job["timeout-minutes"]) >= sum(timeouts) + 2
 
 
 def test_external_uses_are_pinned_and_checkout_is_consistent():

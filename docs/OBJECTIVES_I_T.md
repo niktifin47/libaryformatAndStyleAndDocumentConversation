@@ -7,8 +7,8 @@ reported complete; the evidence review below samples their merged code. The
 PDF investigation in
 [#92](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/92)
 and its parent [#82](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/82)
-are closed. Objective I continues related work, including the open
-representative-device investigation in #191.
+are closed. The representative-device investigation #191 was closed as not
+planned; related device evidence remains outstanding in #375 and #376.
 
 Priorities indicate relative consumer impact: P1 is recommended before P2.
 Within each objective, establish evidence before proposing a behavior change.
@@ -307,9 +307,9 @@ has not been established.
 
 ## Objective T: Project governance and documentation accuracy (P1)
 
-The project contains completed work, an open representative-device PDF
-investigation, and older milestones whose state may not reflect their issue
-status. Changes to existing GitHub resources require approval.
+The project contains completed work, outstanding representative-device PDF
+evidence, and older milestones whose state may not reflect their issue status.
+Changes to existing GitHub resources require approval.
 
 1. Inventory open objectives, issues, and repository milestones.
 2. Check closed issues against merged code, not PR descriptions alone.
@@ -323,6 +323,33 @@ status. Changes to existing GitHub resources require approval.
 10. Define a consistent evidence standard for marking work complete.
 11. Propose, but do not automatically apply, milestone status changes.
 12. Review priorities quarterly or when significant consumer evidence changes.
+
+### Objective T evidence index, 2026-12-29
+
+At main revision `2dc4a1446e005cf881c92c92228043bf262e78cf`, GitHub
+reported all twelve task issues closed as completed and the following
+associated PRs merged into `main`. The dated reviews below retain their
+individual scope, evidence, validation and limitations.
+
+| Task | Issue | Merged evidence |
+| --- | --- | --- |
+| T01 | [#329](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/329) | [#430](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/430) |
+| T02 | [#330](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/330) | [#447](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/447) |
+| T03 | [#331](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/331) | [#440](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/440) |
+| T04 | [#332](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/332) | [#439](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/439) |
+| T05 | [#333](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/333) | [#445](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/445) |
+| T06 | [#334](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/334) | [#446](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/446) |
+| T07 | [#335](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/335) | [#443](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/443) |
+| T08 | [#336](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/336) | [#442](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/442) |
+| T09 | [#337](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/337) | [#431](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/431) |
+| T10 | [#338](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/338) | [#448](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/448) |
+| T11 | [#339](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/339) | [#450](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/450) |
+| T12 | [#340](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/340) | [#452](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/452) |
+
+These are bounded reviews, not proof that every historical issue was audited,
+that proposed milestone changes were applied, or that representative-device
+PDF evidence exists. Inventories and release status can change; T12's periodic
+review remains ongoing.
 
 ### Governance review, 2026-12-23
 
@@ -385,6 +412,47 @@ Zero open items does not prove completion, particularly when an item was closed
 as not planned. If the API request fails or access is incomplete, do not treat
 partial output as a complete inventory. No milestone state was changed.
 
+**T11 status proposals, 2026-12-29.** At approximately 16:09 UTC, a
+paginated REST inventory returned 287 milestones: 158 open and 129 closed.
+Of the open milestones, 145 had no open items and at least one closed item;
+13 had open items. These counts include pull requests and can change during
+pagination. This review used `6b26751ff4663a25b264188e0b980911a6b4b0f4`
+for repository evidence and did not verify every milestone.
+
+- **Propose closing [T03 milestone 244](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/244),
+  subject to owner review.** Its sole item, #331, was closed as completed.
+  The merged [T03 inventory](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/blob/6b26751ff4663a25b264188e0b980911a6b4b0f4/docs/OBJECTIVES_I_T.md#L365-L387)
+  records the candidate list, reproduction command, counter and failure
+  boundaries, and a decision to defer individual closures. No implementation
+  changed, so implementation-specific tests did not apply. PR #440 reports
+  Ruff, pytest, and build passing, with one Windows ACL test skipped; this
+  review did not rerun those historical checks.
+- **Keep [T11 milestone 252](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/252)
+  open for now:** its sole item #339 was still open at this snapshot. Review
+  the merged evidence and current membership before any later decision.
+- **Defer [milestone 1](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/1)
+  and [D10 milestone 44](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/milestone/44):**
+  neither had open items, but this review did not map every acceptance
+  criterion to validated evidence. The earlier D10 proposal is not an
+  authorization or a substitute for that review; #92's completed state does
+  not establish physical-device PDF bounds.
+
+Reproduce the snapshot counts with the paginated all-state milestone command
+in the governance review above. Use the filtered T03 command for the candidate
+list, and inspect each candidate's complete membership, including pull requests:
+
+```sh
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=all&milestone=244&per_page=100'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/milestones/244'
+```
+
+Replace `244` with the milestone being reviewed. Check closure reasons and
+the completion evidence standard below; a `not_planned` or unknown closure,
+an open item, incomplete API output, or missing acceptance evidence prevents
+an automatic completion recommendation. Empty milestones likewise require a
+scope decision, even though none were observed in this snapshot. These are
+proposals only: no milestone state was changed.
+
 **T02 and T05 — merged-code sampling.** The closed E-H trackers are #98,
 #114, #130 and #146. This is a representative check, not an independent audit
 of every closed issue: E01/E02 (#99/#100) are reflected in
@@ -397,6 +465,29 @@ and H01/H04 (#147/#150) in the workflow pinning and permission tests in
 [`test_coverage_gate.py`](../Linux_MacOs_Windows%20support/tests/test_coverage_gate.py).
 These support the roadmap statements without claiming that every feature or
 historical issue was reverified.
+
+**T02 closed-issue recheck, 2026-12-29.** Against main revision
+`8dce1d807909da56b124b78f1dfb35bc21b0cc59`, GitHub reported each issue
+below closed as completed. The review compared issue scope with current source,
+tests, and documentation rather than relying on PR descriptions:
+
+| Closed issues | Merged-code evidence | Boundary of the check |
+| --- | --- | --- |
+| [#99](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/99), [#100](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/100) | [`errors.py`](../Linux_MacOs_Windows%20support/src/api_format_fix/errors.py) defines the common base and a `ValueError`-compatible unsupported-format error; [`renderer.py`](../Linux_MacOs_Windows%20support/src/api_format_fix/renderer.py) raises it for unsupported formats. | The selected tests check built-in compatibility and unsupported or missing input/output extensions; they do not prove every error path or cross-platform parity. |
+| [#121](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/121), [#122](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/122) | The Python DOCX reader iterates table rows and cells; the [fidelity matrix](../README.md#conversion-fidelity-matrix) documents extracted cell text and omitted images. | The selected tests exercise a two-by-two table and image alt-text omission, not full table layout or all nested structures. |
+| [#147](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/147), [#150](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/150) | The [release build workflow](../.github/workflows/release.yml) has read-only contents permission; the [workflow tests](../Linux_MacOs_Windows%20support/tests/test_coverage_gate.py) check external action pins and release-job permission assignments. | These static checks do not prove action provenance or successful registry publication. |
+
+From `Linux_MacOs_Windows support`, the following six tests passed on Windows
+at that revision:
+
+```powershell
+python -m pytest -q tests\test_renderer.py::test_public_errors_have_shared_base_and_preserve_builtin_compatibility tests\test_renderer.py::test_unsupported_formats_fail_explicitly_for_in_memory_and_files tests\test_docx_tables.py tests\test_docx_content_omissions.py tests\test_coverage_gate.py::test_external_uses_are_pinned_and_checkout_is_consistent tests\test_coverage_gate.py::test_release_artifact_permissions_are_scoped_to_publishing_jobs
+```
+
+Decision: retain the sampled closure statuses; no discrepancy in these
+specific claims warrants a follow-up change. This is not an audit of every
+closed issue, every acceptance criterion, historical validation, or deployed
+release. Do not infer completion of other issues from this sample.
 
 **T06 — release boundary.** GitHub's latest release at review time was
 [`v0.3.0`](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/tag/v0.3.0),
@@ -521,6 +612,94 @@ evidence. Retain the existing P2 priorities for L and M pending new consumer
 evidence; documented fidelity and glyph limitations remain, but this review
 did not establish a new consumer-impact basis for reprioritizing them. No
 priority change is recommended solely from issue or milestone counts.
+
+### T12 priority review, 2026-12-29
+
+This review used main revision `fee11a9a1896375abb430b056b959696f7c38017` and
+GitHub issue and release metadata at approximately 16:11 UTC. The snapshot can
+change. The following commands reproduce the metadata lookup; inspect issue
+bodies and linked evidence as well, because state alone does not prove that
+the acceptance criteria were met:
+
+```sh
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=open&per_page=100'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/185'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/191'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/224'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/237'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/375'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/376'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues/388'
+gh api 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/latest'
+```
+
+- **Device confidence:** #191 was closed as not planned, not completed, and
+  #185 is closed. The [PDF measurements](SECURITY.md#pdf-isolation-example)
+  do not establish physical-device safety. Retain the P1 recommendation for
+  open #375 and #376; #376 depends on #375, and #375 requires agreed device
+  images and a runtime budget. Emulator evidence is not physical-device proof.
+- **Fidelity and fonts:** retain P2 for L and M. Their trackers #224 and #237
+  are closed, but the documented [extraction](../README.md) and
+  [font limitations](#objective-m-international-text-and-pdf-fonts-p2) remain.
+  The reviewed evidence did not establish a new consumer-impact basis for
+  reprioritizing them; it is not an exhaustive survey of consumer demand.
+- **Release:** #388 remains open and requires separate approval of the exact
+  commit, versions and registries before publication. GitHub's latest release
+  was v0.3.0; this is not evidence that a coordinated Maven and PyPI release
+  or clean-consumer verification occurred.
+
+Decision: recommend no priority changes from this bounded review and do not
+change issue, project, milestone or release state as a result. Review again by
+2027-03-29, or sooner if substantial consumer evidence changes. No automated
+review is scheduled; the owner must arrange it. This review checks public
+repository metadata and existing documentation, not private feedback or every
+historical discussion, and does not add device or release measurements.
+
+### Completion evidence standard
+
+Use this standard for an issue, objective, or milestone completion decision.
+Keep the evidence with the issue or in linked repository documentation; record
+the review date and reviewer. Review the current acceptance criteria rather
+than treating an earlier inventory as current.
+
+1. Identify the item, its scope and dependencies, and the exact reviewed
+   revision. Map each acceptance criterion to a permalink to the relevant
+   merged code, documentation, test, or investigation and its result. For an
+   objective or milestone, identify its constituent work and assess each
+   applicable criterion; do not infer completion from a percentage.
+2. Record reproducible commands, environment and actual outcomes, including
+   normal, boundary and failure cases where applicable. Name skipped or
+   unavailable checks and why; mark inapplicable cases as such with a reason.
+   Link existing coverage instead of duplicating it. For investigations, record
+   the observations, limitations and resulting decision even when no code
+   change is justified.
+3. Distinguish evidence on `main` from an unmerged PR and from a published
+   release. Check the actual merged diff and relevant files, not just the PR
+   description or a merge note. Record remaining limitations and whether they
+   are outside the accepted scope or block a criterion.
+4. Record the disposition and its rationale. Recommend completion only when
+   every applicable criterion is supported and required validation is complete;
+   otherwise record the missing evidence, blocker or proposed follow-up.
+   Obtain the necessary owner approval before changing GitHub state.
+
+For example, inspect the issue and any claimed PR with the following commands,
+then inspect the linked diff, files and checks at the reported revision. Replace
+the numbers with the item under review:
+
+```sh
+gh issue view 338 --repo niktifin47/libaryformatAndStyleAndDocumentConversation --json state,stateReason,milestone,body
+gh pr view 443 --repo niktifin47/libaryformatAndStyleAndDocumentConversation --json state,mergedAt,mergeCommit,statusCheckRollup
+```
+
+These commands report GitHub metadata, not satisfaction of the issue's
+criteria; PR #443 is an independent example, not evidence for #338. A
+`not_planned` or unknown closure reason, a merged PR without criterion-level
+evidence, a skipped required check, or incomplete API results is not proof of
+completion. Zero open milestone items is only a review candidate: counters
+also include PRs and automated merge-record issues. A reviewed item can be
+complete with explicitly scoped limitations, but missing required evidence
+must remain unresolved rather than being presented as a pass. This standard
+does not automatically close issues or milestones or establish release status.
 
 ### T01 inventory refresh, 2026-12-25
 
