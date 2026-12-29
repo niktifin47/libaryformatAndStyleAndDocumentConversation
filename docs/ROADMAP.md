@@ -7,7 +7,7 @@ This roadmap describes the current checkout, not necessarily a published
 package. The latest GitHub release at the 2026-12-23 review was
 [v0.3.0](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/releases/tag/v0.3.0);
 later Android and npm PDF changes are described in the
-[governance review](OBJECTIVES_I_T.md#governance-review-2026-12-23).
+[release-boundary review](OBJECTIVES_I_T.md#t06-release-boundary-review-2026-12-29).
 
 Objectives E-H cover typed errors, output fidelity, CLI improvements, and
 release automation. Their closed trackers and representative merged-code
