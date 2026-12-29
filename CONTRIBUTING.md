@@ -491,6 +491,33 @@ existing coverage gate also passed. The report measured 1197/1291 lines,
 772/964 branches and 68/68 color branches. No device run was performed. This is
 a small manual pilot, not a new CI gate.
 
+### U09 seeded regression evidence
+
+On Windows, clean main `1a317fd4d5333c340689c9cac14bd305bbe98ffd` passed
+90 Android unit tests with no failures or skips. With the U09 test added,
+91 passed with no failures or skips; assembly, lint and the existing coverage
+gate passed. Both reports measured 1197/1291 lines and 772/964 branches.
+The runs used JDK 17.0.12, Android SDK 35 revision 2, Build Tools 35.0.0,
+Gradle 9.9.4 and JaCoCo 0.8.12; they are Robolectric, not device, evidence.
+
+The file-conversion regression generates eight inputs using Java `Random`
+seed `36309`. It checks exact and one-byte-over input limits in original,
+seeded-shuffled, reverse-shuffled and repeated-shuffled order. Every case uses
+its own temporary directory and checks output contents, failure type and
+cleanup. Two forced runs passed with identical per-case outcomes. Changing the
+input-limit comparison from `>` to `>=` made the test fail on an exact-limit
+case; restoring it passed. No flake was observed in these runs.
+
+To reproduce a failure, retain the seed and case label from its assertion and,
+from `mobile development support`, run this twice with JDK 17 and
+`ANDROID_HOME` set to the SDK:
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest --rerun --tests 'com.niktifin47.apiformatfix.AtomicFileConversionTest.seededConversionsRemainIndependentAcrossRepeatedOrders' --no-daemon --console=plain
+```
+
+The test does not prove independence from every possible ordering or platform.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and

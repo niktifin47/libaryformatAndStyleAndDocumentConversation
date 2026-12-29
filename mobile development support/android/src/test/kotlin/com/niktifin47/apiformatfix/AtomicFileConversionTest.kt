@@ -10,6 +10,8 @@ import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
+import java.util.Collections
+import java.util.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,6 +81,49 @@ class AtomicFileConversionTest {
 
         assertEquals("previous", output.readText())
         assertEquals(setOf("input.docx", "output.md"), temporary.root.list()!!.toSet())
+    }
+
+    @Test
+    fun seededConversionsRemainIndependentAcrossRepeatedOrders() {
+        data class Case(val name: String, val source: String, val limit: Long, val succeeds: Boolean)
+
+        val seed = 36309L
+        val random = Random(seed)
+        val cases = (0 until 8).flatMap { index ->
+            val source = "value${random.nextInt(1_000_000)}"
+            val size = source.toByteArray(Charsets.UTF_8).size.toLong()
+            listOf(
+                Case("$index-exact", source, size, true),
+                Case("$index-over", source, size - 1, false),
+            )
+        }
+        val shuffled = cases.toMutableList().also { Collections.shuffle(it, Random(seed)) }
+        assertTrue("seed $seed must change the case order", shuffled != cases)
+        val orders = listOf(cases, shuffled, shuffled.reversed(), shuffled)
+        val context = RuntimeEnvironment.getApplication()
+        val outcomes = orders.mapIndexed { round, order ->
+            order.associate { case ->
+                val label = "seed=$seed round=$round case=${case.name}"
+                val folder = temporary.newFolder("round-$round-${case.name}")
+                val input = folder.resolve("input.txt").apply { writeText(case.source) }
+                val output = folder.resolve("output.md").apply { writeText("previous") }
+                val limits = ResourceLimits(maxInputBytes = case.limit)
+                val result = if (case.succeeds) {
+                    ApiFormatFix.formatFile(context, input, output, resourceLimits = limits)
+                    assertEquals(label, "${case.source}\n", output.readText())
+                    "success:${output.readText()}"
+                } else {
+                    val error = assertThrows(ResourceLimitException::class.java) {
+                        ApiFormatFix.formatFile(context, input, output, resourceLimits = limits)
+                    }
+                    assertEquals(label, "previous", output.readText())
+                    "failure:${error.javaClass.name}"
+                }
+                assertEquals(label, setOf("input.txt", "output.md"), folder.list()!!.toSet())
+                case.name to result
+            }
+        }
+        outcomes.drop(1).forEach { assertEquals("seed=$seed", outcomes.first(), it) }
     }
 
     @Test
