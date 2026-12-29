@@ -362,6 +362,29 @@ Milestone counters include pull requests, so inspect their membership before
 interpreting changes. This is a status check, not a new verification of every
 closed issue's acceptance criteria or authorization to close milestones.
 
+**T03 inventory refresh, 2026-12-29.** At approximately 15:44 UTC, the
+repository had 287 milestones, of which 161 were open. The 140 open milestones
+with zero open items were numbered 1-24, 35-79, 95-133, 146-157, 217,
+236-240, 242, 254-255, 264-266, and 279-286. These are candidates for human
+review, not a recommendation to close them. The snapshot can change as issues,
+pull requests, or milestones change.
+
+To reproduce the candidate list, including titles and links, request every page:
+
+```sh
+gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/milestones?state=open&per_page=100' \
+  --jq '.[] | select(.open_issues == 0) | {number, title, open_issues, closed_issues, html_url}'
+```
+
+An open milestone with no open items is included, whether it has closed items
+or none; a closed milestone or one with an open item is not. GitHub's counters
+include pull requests as well as issues.
+For each candidate, inspect its linked issues and pull requests, closure
+reasons, merged changes, and acceptance evidence before proposing a disposition.
+Zero open items does not prove completion, particularly when an item was closed
+as not planned. If the API request fails or access is incomplete, do not treat
+partial output as a complete inventory. No milestone state was changed.
+
 **T02 and T05 — merged-code sampling.** The closed E-H trackers are #98,
 #114, #130 and #146. This is a representative check, not an independent audit
 of every closed issue: E01/E02 (#99/#100) are reflected in
