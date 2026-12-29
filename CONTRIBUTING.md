@@ -433,6 +433,26 @@ Objective W contract verification extends that evidence:
   built release AAR and exercises options, errors, capabilities, and conversions.
   This is not evidence of Maven Central publication or POM/signature validity.
 
+### U06 OKLCH assertion evidence
+
+On Windows, at main `61b731cdf8567196e4d7a5298e90ff5740776833` plus the U06
+tests, JDK 17.0.12, SDK 35 and Gradle 9.9.4, the baseline and updated Android
+coverage reports both measured 1197/1291 lines, 772/964 branches and 68/68
+`OklchColor` branches. Android unit tests increased from 87 to 90, with no
+failures, errors or skips; assembly, lint and the existing coverage gate passed.
+Run the Android test, assembly, lint and coverage commands in the coverage
+section below to reproduce these results. No device run was performed.
+
+The shared vectors establish the expected teal and gamut-mapped red. Additional
+assertions check equivalent wrapped hues, multiple out-of-gamut chromas, and
+harmonization of all four chromatic palette roles without changing the source
+or its exported snapshot. Alpha endpoints are not applicable: the API has no
+alpha component. As a controlled assertion check, replacing background
+harmonization with `background = background` passed the seven existing
+`OklchColorTest` cases but failed the new all-role assertion; restoring the
+production code passed all ten. For U07, include this mutation as a candidate
+alongside the separately scoped parsing-limit, escaping and error mutations.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
