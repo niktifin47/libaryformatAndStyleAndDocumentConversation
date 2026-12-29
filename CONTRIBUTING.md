@@ -6,7 +6,7 @@
 4. In `Linux_MacOs_Windows support`, run `python -m ruff check .`, `python -m pytest`, and `python -m build`.
 5. In `mobile development support`, run `.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Windows or `bash ./gradlew :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Linux/macOS.
 6. When changing the TypeScript package, run `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:packed` in `npm package`.
-7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. The always-run summary passes only when affected platform jobs succeed and unaffected platform jobs are skipped; unexpected statuses fail the summary. Changes to shared CI configuration run all checks. CodeQL runs affected languages on changes and all languages weekly. For PRs without platform changes, Python CodeQL still runs to supply the separately required GitHub code-scanning check.
+7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. The always-run summary passes only when affected platform jobs succeed and unaffected platform jobs are skipped; unexpected statuses fail the summary. Changes to shared CI configuration run all checks. CodeQL runs all configured languages on pull requests and weekly, and affected languages on other changes. Full PR analysis lets code scanning compare all configurations with `main`.
 
 ## Test fixtures
 
@@ -537,47 +537,68 @@ from `mobile development support`, run this twice with JDK 17 and
 
 The test does not prove independence from every possible ordering or platform.
 
-### U10 coverage and regression audit
+### U10 coverage and behavior audit
 
-On 2026-12-29, the clean U01 baseline `42cfc87080fbf58412b4573faee9de0582b88a27`
-and clean main `53fd3039a82b4f342adc966c74f4bcce37ac5439` were measured
-sequentially on the same Windows host using the U01 procedure above. Both used
-Oracle JDK 17.0.12+8, Android SDK 35 revision 2, Build Tools 35.0.0, and
-JaCoCo 0.8.12. The baseline uses its Gradle 9.9.3 wrapper; main uses 9.9.4.
-Dependencies were cached, the build cache was disabled, and each run used a
-fresh single-use daemon.
+On 2026-12-29, three clean revisions were measured on the same Windows host
+using Oracle JDK 17.0.12, Android SDK 35 revision 2, Build Tools 35.0.0,
+AGP 9.5.3 and JaCoCo 0.8.12. The U01 revision used its pinned Gradle 9.9.3;
+the later revisions used 9.9.4. Each fresh worktree ran the test, assembly,
+lint and coverage-report tasks shown below; all passed their own revision's
+coverage gate. These are JVM/Robolectric results, not device evidence.
 
-| Revision | Lines covered / total | Branches covered / total | Tests / failures / errors / skips | Clean wall seconds | Forced warm wall seconds |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| U01 baseline | 1022/1137 | 679/882 | 47 / 0 / 0 / 0 | 23.571 | 28.282 |
-| Main after U08 | 1214/1291 | 828/964 | 94 / 0 / 0 / 0 | 22.994 | 20.973 |
+| Revision | Android tests (failures/errors/skips) | Lines | Branches | Color branches | Wall seconds |
+| --- | --- | --- | --- | --- | --- |
+| U01 `42cfc87080fbf58412b4573faee9de0582b88a27` | 47 (0/0/0) | 1022/1137 | 679/882 | 68/68 | 40.980 |
+| Before U08 `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e` | 91 (0/0/0) | 1197/1291 | 772/964 | 68/68 | 49.984 |
+| After U08 `53fd3039a82b4f342adc966c74f4bcce37ac5439` | 94 (0/0/0) | 1214/1291 | 828/964 | 68/68 | 43.350 |
 
-Both runs at each revision produced identical counters and test totals. The
-test suite, production code, denominators, and Gradle wrapper changed between
-revisions, so the ratios and single timings are not isolated effects of the
-new tests or a performance benchmark. The timings are single observations on
-a shared host, not evidence of a repeatable speedup. These are JVM/Robolectric,
-not device, results.
+These are single observations on a shared host with shared Gradle caches, not
+performance claims. U01 and the later revisions have different production code,
+coverage denominators and Gradle versions; their percentage difference cannot
+be attributed solely to tests. The two later revisions have identical Android
+production sources and instrumentation configuration, but different gate
+thresholds. Their 17 additional covered
+lines and 56 additional covered branches include the U08 DOCX tests in
+[#455](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/455);
+the intervening X08 test move is described below.
 
+An independent repeat using the clean and forced-warm U01 procedure above
+measured the U01 revision at 23.571 and 28.282 seconds and the after-U08
+revision at 22.994 and 20.973 seconds, respectively. Both runs at each revision
+had identical test totals and coverage counters. These measurements disabled
+the build cache but retained dependency caches and used single-use daemons;
+they are not comparable to the test, assembly and lint timings in the table.
+
+The confirmed defect in this work was Android PDF long-token overflow beyond
+the page margins, fixed and covered by glyph-coordinate assertions in
+[#438](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/438).
+Other focused evidence includes parser error assertions
+([#436](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/436)),
+Markdown transitions
+([#437](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/437)),
+and seeded order and input-limit checks
+([#451](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/451)).
+The controlled mutations in
+[#453](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/453)
+and the U08 numbering mutation above demonstrate assertion sensitivity; they
+are seeded regressions, not additional discovered production defects.
 The [first Android batch](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/389)
-reproduced and fixed oversized DOCX heading identifiers leaking numeric
-errors, loss of list numbering during cleanup, and invalid XML output.
-The [PDF layout fix](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/438)
-addressed long plain and bold tokens extending beyond page margins. Later
-focused tests cover [parser error contracts](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/436),
-[Markdown transitions](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/437),
-[color invariants](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/441),
-[seeded conversion ordering](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/451),
-and [DOCX numbering and the U08 gates](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/455).
-The U07 and U08 seeded mutations described above demonstrate assertion
-sensitivity; they are not claims that those mutations were production defects.
+also fixed overflowing DOCX heading errors, loss of numbering during cleanup,
+and invalid XML output; [color invariants](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/441)
+received additional focused assertions.
 
-The net diff from the U01 baseline through the U08 merge
-`3536b4e1cbef6259da4ca370157d14edc66fb397` adds no Android production coverage
-exclusions or test skip directives in the Android build, tests, coverage gate,
-or CI workflow. Both measured revisions had zero failed, errored, or skipped
-Android tests. This comparison does not establish that every intermediate run
-passed or that all possible regressions are covered.
+Reviewing the Android build configuration and test changes from U01 through
+U08 found no added production coverage exclusions or test-disable annotations.
+All three measured suites reported zero failures, errors and skips. This
+comparison does not establish that every behavior or device is covered.
+
+To reproduce each revision from a clean worktree, set JDK 17 and `ANDROID_HOME`,
+then run from `mobile development support`:
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:lintDebug :android:createDebugUnitTestCoverageReport --no-daemon --console=plain
+python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml
+```
 
 ### X08 plain-JVM test pilot
 
