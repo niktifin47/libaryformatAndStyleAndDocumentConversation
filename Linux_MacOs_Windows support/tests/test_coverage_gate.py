@@ -1122,6 +1122,20 @@ def test_ci_limits_hosted_runner_and_registry_flakes():
     assert "docker run --pull=never" in script
 
 
+def test_macos_python_timeouts_allow_diagnostics_and_all_versions():
+    workflow = yaml.load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    job = workflow["jobs"]["test-macos"]
+    steps = [step for step in job["steps"] if step.get("uses") == "./.github/actions/test-python"]
+    assert {step["with"]["python-version"] for step in steps} == {"3.10", "3.11", "3.12", "3.13", "3.14"}
+    timeouts = [int(step["timeout-minutes"]) for step in steps]
+    assert len(steps) == 5
+    assert all(timeout >= 5 for timeout in timeouts)
+    assert int(job["timeout-minutes"]) >= sum(timeouts) + 2
+
+
 def test_external_uses_are_pinned_and_checkout_is_consistent():
     github = SCRIPT.parents[1] / ".github"
     paths = sorted(
