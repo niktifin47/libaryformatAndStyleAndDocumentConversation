@@ -474,6 +474,52 @@ evidence; documented fidelity and glyph limitations remain, but this review
 did not establish a new consumer-impact basis for reprioritizing them. No
 priority change is recommended solely from issue or milestone counts.
 
+### Completion evidence standard
+
+Use this standard for an issue, objective, or milestone completion decision.
+Keep the evidence with the issue or in linked repository documentation; record
+the review date and reviewer. Review the current acceptance criteria rather
+than treating an earlier inventory as current.
+
+1. Identify the item, its scope and dependencies, and the exact reviewed
+   revision. Map each acceptance criterion to a permalink to the relevant
+   merged code, documentation, test, or investigation and its result. For an
+   objective or milestone, identify its constituent work and assess each
+   applicable criterion; do not infer completion from a percentage.
+2. Record reproducible commands, environment and actual outcomes, including
+   normal, boundary and failure cases where applicable. Name skipped or
+   unavailable checks and why; mark inapplicable cases as such with a reason.
+   Link existing coverage instead of duplicating it. For investigations, record
+   the observations, limitations and resulting decision even when no code
+   change is justified.
+3. Distinguish evidence on `main` from an unmerged PR and from a published
+   release. Check the actual merged diff and relevant files, not just the PR
+   description or a merge note. Record remaining limitations and whether they
+   are outside the accepted scope or block a criterion.
+4. Record the disposition and its rationale. Recommend completion only when
+   every applicable criterion is supported and required validation is complete;
+   otherwise record the missing evidence, blocker or proposed follow-up.
+   Obtain the necessary owner approval before changing GitHub state.
+
+For example, inspect the issue and any claimed PR with the following commands,
+then inspect the linked diff, files and checks at the reported revision. Replace
+the numbers with the item under review:
+
+```sh
+gh issue view 338 --repo niktifin47/libaryformatAndStyleAndDocumentConversation --json state,stateReason,milestone,body
+gh pr view 443 --repo niktifin47/libaryformatAndStyleAndDocumentConversation --json state,mergedAt,mergeCommit,statusCheckRollup
+```
+
+These commands report GitHub metadata, not satisfaction of the issue's
+criteria; PR #443 is an independent example, not evidence for #338. A
+`not_planned` or unknown closure reason, a merged PR without criterion-level
+evidence, a skipped required check, or incomplete API results is not proof of
+completion. Zero open milestone items is only a review candidate: counters
+also include PRs and automated merge-record issues. A reviewed item can be
+complete with explicitly scoped limitations, but missing required evidence
+must remain unresolved rather than being presented as a pass. This standard
+does not automatically close issues or milestones or establish release status.
+
 ### T01 inventory refresh, 2026-12-25
 
 The live inventory at approximately 09:27 UTC contained 33 open issues:
