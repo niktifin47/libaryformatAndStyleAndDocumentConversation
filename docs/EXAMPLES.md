@@ -50,3 +50,43 @@ CI runs the same files in the Python and npm matrices and the Android unit-test
 suite. The Android release-AAR consumer also compiles and runs the Kotlin
 example against the built library. See the
 [generated API reference](API_REFERENCE.md) for related methods.
+
+## Built-package audit
+
+On 2026-12-29, the examples were checked on Windows against checkout
+`a6ca0cea9c11844d1bbde3ecfb5706f168b0ad80`, rather than published registry
+packages. The Python example ran with Python 3.14 from a wheel installed in a
+fresh virtual environment. The npm example type-checked and ran with Node 26
+against the built package's public exports and generated declarations; the
+separate `npm run test:packed` check installed the packed tarball in a temporary
+consumer and verified its exports, conversion, and CLI. The exact TypeScript
+example was not run from that packed consumer. With JDK 17, the Android
+example passed as a JVM test in the separate release-AAR consumer.
+
+To repeat the wheel check in PowerShell from the repository root:
+
+```powershell
+$audit = Join-Path $env:TEMP ("api-format-fix-example-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $audit | Out-Null
+python -m build --wheel --outdir "$audit\dist" "Linux_MacOs_Windows support"
+python -m venv "$audit\venv"
+$wheel = (Get-ChildItem "$audit\dist" -Filter *.whl).FullName
+& "$audit\venv\Scripts\python.exe" -m pip install --no-deps $wheel
+& "$audit\venv\Scripts\python.exe" -c "import api_format_fix; print(api_format_fix.__file__)"
+& "$audit\venv\Scripts\python.exe" "Linux_MacOs_Windows support\examples\public_api.py"
+```
+
+For Android, build the release AAR before running the example against it:
+
+```powershell
+cd "mobile development support"
+.\gradlew.bat :android:assembleRelease
+.\gradlew.bat -p .\consumer-aar :app:testDebugUnitTest --tests com.niktifin47.examples.PublicApiExampleTest
+```
+
+Each example checks capabilities, a successful Markdown-to-HTML conversion,
+and rejection with a four-byte input limit. It does not test the exact input
+limit boundary; the Python, npm, and Android renderer tests separately cover
+two-byte UTF-8 input at limits of two and one byte. These checks do not verify
+all formats, optional dependencies, published packages, or Android device
+behavior. No compatibility change was indicated by this sample.
