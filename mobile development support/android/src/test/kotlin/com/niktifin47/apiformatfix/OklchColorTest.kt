@@ -29,6 +29,22 @@ class OklchColorTest {
     }
 
     @Test
+    fun equivalentWrappedHuesExportTheSameReferenceColor() {
+        for (hue in listOf(-900.0, -540.0, -180.0, 180.0, 540.0, 900.0)) {
+            val color = OklchColor(0.7, 0.1, hue)
+            assertEquals("hue $hue", "#4bb3a1", color.toHex())
+            assertEquals(hue, color.hue, 0.0)
+        }
+    }
+
+    @Test
+    fun outOfGamutChromaMapsToTheSameReferenceBoundary() {
+        for (chroma in listOf(0.4, 1.0, 4.0, 8.0, 1e308)) {
+            assertEquals("chroma $chroma", "#ee1300", OklchColor(0.6, chroma, 30.0).toHex())
+        }
+    }
+
+    @Test
     fun invalidComponentsFailExplicitly() {
         val invalid = listOf(
             Triple(-0.1, 0.0, 0.0), Triple(1.1, 0.0, 0.0), Triple(0.5, -0.1, 0.0),
@@ -75,6 +91,34 @@ class OklchColorTest {
         val html = ApiFormatFix.formatText("# Test", "md", "html", template, palette.toColorScheme())
         assertTrue(html.contains("#4bb3a1"))
         assertEquals(-180.0, palette.heading.hue, 0.0)
+    }
+
+    @Test
+    fun harmonizingEveryChromaticRolePreservesTheSourcePaletteAndSnapshot() {
+        val source = OklchPalette(
+            "custom",
+            OklchColor(0.2, 0.03, -30.0),
+            OklchColor(0.5, 0.1, 120.0),
+            OklchColor(0.6, 0.2, 350.0),
+            OklchColor(0.8, 0.08, 240.0),
+        )
+        val original = source.copy()
+        val snapshot = source.toColorScheme()
+
+        val result = source.harmonize(30.0, 1.0)
+
+        assertEquals(
+            OklchPalette(
+                "custom",
+                OklchColor(0.2, 0.03, 30.0),
+                OklchColor(0.5, 0.1, 30.0),
+                OklchColor(0.6, 0.2, 30.0),
+                OklchColor(0.8, 0.08, 30.0),
+            ),
+            result,
+        )
+        assertEquals(original, source)
+        assertEquals(snapshot, source.toColorScheme())
     }
 
     @Test
