@@ -410,8 +410,9 @@ for repository evidence and did not verify every milestone.
   authorization or a substitute for that review; #92's completed state does
   not establish physical-device PDF bounds.
 
-Reproduce the inventory with the paginated T03 command above and inspect each
-candidate's complete membership, including pull requests:
+Reproduce the snapshot counts with the paginated all-state milestone command
+in the governance review above. Use the filtered T03 command for the candidate
+list, and inspect each candidate's complete membership, including pull requests:
 
 ```sh
 gh api --paginate 'repos/niktifin47/libaryformatAndStyleAndDocumentConversation/issues?state=all&milestone=244&per_page=100'
