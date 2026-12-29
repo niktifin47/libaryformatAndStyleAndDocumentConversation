@@ -58,12 +58,12 @@ def android_report(path: Path) -> None:
         missed = int(counters[0].attrib["missed"])
         return covered, covered + missed
 
-    check("Android lines", *counts(root, "LINE"), (510, 603))
-    check("Android branches", *counts(root, "BRANCH"), (221, 330))
+    check("Android lines", *counts(root, "LINE"), (1197, 1291))
+    check("Android branches", *counts(root, "BRANCH"), (85, 100))
     sources = root.findall("./package/sourcefile[@name='OklchColor.kt']")
     if len(sources) != 1:
         raise ValueError("Android color coverage is missing or ambiguous")
-    check("Android color branches", *counts(sources[0], "BRANCH"), (9, 10))
+    check("Android color branches", *counts(sources[0], "BRANCH"), (1, 1))
 
 
 def main() -> int:

@@ -386,7 +386,7 @@ errors or skips. Aggregate coverage was 1041/1162 lines and 712/912 branches;
 `ApiFormatFix.kt` contributed 981/1102 lines and 644/844 branches, while color
 remained 60/60 lines and 68/68 branches. Branch coverage increased, but the line
 percentage decreased as production code changed; neither exclusions nor lower
-gates were used. U08 targets have not been met or adopted.
+gates were used. At that point U08 targets had not been met or adopted.
 
 Assembly, lint, the existing coverage gate and a nonempty Dokka Javadoc JAR
 (67 HTML entries including public API pages) passed. Lint reported seven
@@ -490,6 +490,25 @@ passed 90 tests with no failures, errors or skips; assembly, lint and the
 existing coverage gate also passed. The report measured 1197/1291 lines,
 772/964 branches and 68/68 color branches. No device run was performed. This is
 a small manual pilot, not a new CI gate.
+
+### U08 Android coverage gate
+
+On Windows, clean main `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e` passed
+91 Android unit tests with no failures or skips and measured 1197/1291 lines,
+772/964 branches and 68/68 color branches. With the U08 tests, 94 passed with
+no failures or skips; coverage measured 1214/1291 lines, 828/964 branches and
+68/68 color branches. JDK 17.0.12, SDK 35 revision 2, Build Tools 35.0.0,
+Gradle 9.9.4 and JaCoCo 0.8.12 were used. Assembly, lint and the coverage
+gate passed. These are JVM/Robolectric results, not device results.
+
+The Android gate now requires the exact fresh-main line ratio of 1197/1291
+(above 90%), at least 85% aggregate branches, and 100% color branches.
+Comparisons use unrounded counts; missing, zero, invalid or ambiguous counters
+fail. No production coverage exclusions were added. DOCX tests assert list
+starts, inherited and overridden formats, unqualified attributes, and missing
+or invalid numbering values. Replacing the parsed start override with `1`
+caused the inherited-format assertion to fail; restoring it passed the suite.
+The new gate-boundary tests also fail against the former lower thresholds.
 
 ### U09 seeded regression evidence
 
@@ -618,8 +637,10 @@ The baseline, measured on unchanged main `f97c11c` on Windows with Python
 | Node | 2500 / 2565 | 674 / 740 |
 | Android | 510 / 603 | 221 / 330 |
 
-CI compares exact ratios without rounding down, and requires at least 90%
-branch coverage in each new color implementation. Missing or empty reports fail.
+CI compares exact ratios without rounding down. Python and Node color branches
+require at least 90%; Android requires 100% color branches, 85% aggregate
+branches and the fresh-main line ratio documented in U08. Missing or empty
+reports fail.
 To reproduce the gates on Windows with Python 3.14 after installing dependencies:
 
 ```powershell

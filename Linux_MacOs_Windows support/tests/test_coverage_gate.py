@@ -99,6 +99,79 @@ def test_gate_rejects_missing_empty_and_below_baseline_reports(tmp_path):
     assert run_gate("python", report).returncode != 0
 
 
+@pytest.mark.parametrize(
+    ("lines", "branches", "color", "accepted"),
+    [
+        ((1197, 94), (85, 15), (10, 0), True),
+        ((1196, 95), (85, 15), (10, 0), False),
+        ((1197, 94), (8499999, 1500001), (10, 0), False),
+        ((1197, 94), (85, 15), (9, 1), False),
+    ],
+)
+def test_android_gate_enforces_exact_ratios(tmp_path, lines, branches, color, accepted):
+    report = tmp_path / "report.xml"
+    report.write_text(
+        "<report><package><sourcefile name='OklchColor.kt'>"
+        f"<counter type='BRANCH' covered='{color[0]}' missed='{color[1]}'/>"
+        "</sourcefile></package>"
+        f"<counter type='LINE' covered='{lines[0]}' missed='{lines[1]}'/>"
+        f"<counter type='BRANCH' covered='{branches[0]}' missed='{branches[1]}'/>"
+        "</report>",
+        encoding="utf-8",
+    )
+    assert (run_gate("android", report).returncode == 0) is accepted
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "",
+        "<counter type='{kind}' covered='0' missed='0'/>",
+        (
+            "<counter type='{kind}' covered='10' missed='0'/>"
+            "<counter type='{kind}' covered='10' missed='0'/>"
+        ),
+        "<counter type='{kind}' covered='10' missed='-1'/>",
+    ],
+)
+@pytest.mark.parametrize("kind", ["LINE", "BRANCH"])
+def test_android_gate_rejects_missing_empty_ambiguous_or_invalid_counts(tmp_path, kind, replacement):
+    report = tmp_path / "report.xml"
+    counter = f"<counter type='{kind}' covered='10' missed='0'/>"
+    before, after = android_report().rsplit(counter, 1)
+    report.write_text(
+        before + replacement.format(kind=kind) + after,
+        encoding="utf-8",
+    )
+    assert run_gate("android", report).returncode != 0
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "",
+        "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='0' missed='0'/></sourcefile>",
+        (
+            "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='10' missed='0'/></sourcefile>"
+            "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='10' missed='0'/></sourcefile>"
+        ),
+        (
+            "<sourcefile name='OklchColor.kt'><counter type='BRANCH' covered='10' missed='0'/>"
+            "<counter type='BRANCH' covered='10' missed='0'/></sourcefile>"
+        ),
+    ],
+)
+def test_android_gate_rejects_missing_empty_or_ambiguous_color_coverage(tmp_path, source):
+    report = tmp_path / "report.xml"
+    report.write_text(
+        "<report><package>" + source + "</package>"
+        "<counter type='LINE' covered='10' missed='0'/>"
+        "<counter type='BRANCH' covered='10' missed='0'/></report>",
+        encoding="utf-8",
+    )
+    assert run_gate("android", report).returncode != 0
+
+
 @pytest.fixture
 def release_checkout(tmp_path):
     files = {
