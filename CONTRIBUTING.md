@@ -491,6 +491,22 @@ existing coverage gate also passed. The report measured 1197/1291 lines,
 772/964 branches and 68/68 color branches. No device run was performed. This is
 a small manual pilot, not a new CI gate.
 
+### U08 Android coverage ratchet
+
+On Windows, clean main `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e` passed
+91 Android unit tests with no failures, errors or skips. Assembly, lint and
+coverage also passed using JDK 17.0.12, SDK 35 revision 2, Build Tools 35.0.0,
+Gradle 9.9.4 and JaCoCo 0.8.12. This is JVM/Robolectric evidence, not a device
+run. The clean worktree build took 50 seconds, with dependencies already cached.
+
+The report measured 1197/1291 lines, 772/964 branches and 68/68 color
+branches. The owner approved using the measured branch ratio instead of the
+proposed 85% target; that target was not met. The gate now requires at least
+the exact measured aggregate line and branch ratios and 100% color branches.
+Comparisons use unrounded counts, so the baseline passes exactly but a single
+additional miss at the same total fails. These thresholds do not exclude
+production code or replace meaningful regression tests.
+
 ### U09 seeded regression evidence
 
 On Windows, clean main `1a317fd4d5333c340689c9cac14bd305bbe98ffd` passed

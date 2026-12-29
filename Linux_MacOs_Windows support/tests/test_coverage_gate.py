@@ -65,12 +65,17 @@ def node_report(color_covered: int = 10) -> str:
     })
 
 
-def android_report(color_covered: int = 10) -> str:
+def android_report(
+    color_covered: int = 10,
+    *,
+    lines: tuple[int, int] = (10, 0),
+    branches: tuple[int, int] = (10, 0),
+) -> str:
     return (
         "<report><package><sourcefile name='OklchColor.kt'>"
         f"<counter type='BRANCH' covered='{color_covered}' missed='{10 - color_covered}'/>"
-        "</sourcefile></package><counter type='LINE' covered='10' missed='0'/>"
-        "<counter type='BRANCH' covered='10' missed='0'/></report>"
+        f"</sourcefile></package><counter type='LINE' covered='{lines[0]}' missed='{lines[1]}'/>"
+        f"<counter type='BRANCH' covered='{branches[0]}' missed='{branches[1]}'/></report>"
     )
 
 
@@ -97,6 +102,74 @@ def test_gate_rejects_missing_empty_and_below_baseline_reports(tmp_path):
     assert "below required minimum" in run_gate("python", report).stderr
     report.write_text(python_report().replace('"num_statements": 10', '"num_statements": 0'), encoding="utf-8")
     assert run_gate("python", report).returncode != 0
+
+
+@pytest.mark.parametrize(
+    ("passing", "failing", "label"),
+    [
+        (
+            android_report(lines=(1197, 94)),
+            android_report(lines=(1196, 95)),
+            "Android lines",
+        ),
+        (
+            android_report(branches=(772, 192)),
+            android_report(branches=(771, 193)),
+            "Android branches",
+        ),
+        (
+            android_report(),
+            android_report(color_covered=9),
+            "Android color branches",
+        ),
+    ],
+)
+def test_android_gate_enforces_unrounded_ratchet(tmp_path, passing, failing, label):
+    report = tmp_path / "report.xml"
+    report.write_text(passing, encoding="utf-8")
+    assert run_gate("android", report).returncode == 0
+    report.write_text(failing, encoding="utf-8")
+    result = run_gate("android", report)
+    assert result.returncode != 0
+    assert f"{label}: coverage below required minimum" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        android_report().replace("<counter type='LINE' covered='10' missed='0'/>", ""),
+        android_report().replace("type='LINE' covered='10' missed='0'", "type='LINE' covered='0' missed='0'"),
+        android_report().replace(
+            "<counter type='LINE' covered='10' missed='0'/>",
+            "<counter type='LINE' covered='10' missed='0'/>" * 2,
+        ),
+        android_report().replace(
+            "</package><counter type='LINE' covered='10' missed='0'/>"
+            "<counter type='BRANCH' covered='10' missed='0'/>",
+            "</package><counter type='LINE' covered='10' missed='0'/>",
+        ),
+        android_report().replace(
+            "</report>",
+            "<counter type='BRANCH' covered='10' missed='0'/></report>",
+        ),
+        android_report().replace("name='OklchColor.kt'", "name='Other.kt'"),
+        android_report().replace(
+            "</sourcefile>", "</sourcefile><sourcefile name='OklchColor.kt'/>",
+        ),
+        android_report().replace(
+            "<counter type='BRANCH' covered='10' missed='0'/></report>",
+            "<counter type='BRANCH' covered='0' missed='0'/></report>",
+        ),
+        android_report().replace(
+            "<counter type='BRANCH' covered='10' missed='0'/></sourcefile>",
+            "<counter type='BRANCH' covered='0' missed='0'/></sourcefile>",
+        ),
+    ],
+)
+def test_android_gate_rejects_missing_empty_and_ambiguous_counters(tmp_path, contents):
+    report = tmp_path / "report.xml"
+    report.write_text(contents, encoding="utf-8")
+    assert run_gate("android", report).returncode != 0
 
 
 @pytest.fixture
