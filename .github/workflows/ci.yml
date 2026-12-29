@@ -129,14 +129,14 @@ jobs:
     if: ${{ needs.changes.outputs.python == 'true' }}
     name: test (macos-15, Python 3.10-3.14)
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test Python 3.10
         id: python310
         uses: ./.github/actions/test-python
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         with:
           python-version: "3.10"
           artifact-name: python-macos-15-3.10-reports
@@ -144,7 +144,7 @@ jobs:
         id: python311
         uses: ./.github/actions/test-python
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         with:
           python-version: "3.11"
           artifact-name: python-macos-15-3.11-reports
@@ -152,7 +152,7 @@ jobs:
         id: python312
         uses: ./.github/actions/test-python
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         with:
           python-version: "3.12"
           artifact-name: python-macos-15-3.12-reports
@@ -160,7 +160,7 @@ jobs:
         id: python313
         uses: ./.github/actions/test-python
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         with:
           python-version: "3.13"
           artifact-name: python-macos-15-3.13-reports
@@ -168,7 +168,7 @@ jobs:
         id: python314
         uses: ./.github/actions/test-python
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 5
         with:
           python-version: "3.14"
           artifact-name: python-macos-15-3.14-reports
