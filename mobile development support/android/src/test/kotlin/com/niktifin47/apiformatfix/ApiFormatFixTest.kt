@@ -462,6 +462,8 @@ class ApiFormatFixTest {
                 assertTrue(parsed.numberOfPages >= 1)
             }
 
+            ApiFormatFix.formatFile(context, renderedPdf.toFile(), roundTripMarkdown.toFile())
+            assertTrue("Lifecycle check" in Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8))
             Files.write(malformedPdf, "%PDF-1.7\nbroken".toByteArray(Charsets.UTF_8))
             assertThrows(DocumentParseException::class.java) {
                 ApiFormatFix.formatFile(context, malformedPdf.toFile(), roundTripMarkdown.toFile())
@@ -469,6 +471,7 @@ class ApiFormatFixTest {
             assertTrue(Files.deleteIfExists(malformedPdf))
             ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
 
+            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
             ApiFormatFix.formatFile(context, renderedPdf.toFile(), roundTripMarkdown.toFile())
             val roundTripText = Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8)
             assertTrue("Lifecycle check" in roundTripText)
