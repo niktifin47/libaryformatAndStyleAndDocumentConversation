@@ -1324,6 +1324,23 @@ def test_release_artifact_permissions_are_scoped_to_publishing_jobs(
     }
 
 
+def test_release_workflow_outputs_both_artifact_suffixes(release_workflow):
+    workflow_on = release_workflow.get("on", release_workflow.get(True))
+    outputs = workflow_on["workflow_call"]["outputs"]
+    assert outputs["python_artifact_suffix"]["value"] == (
+        "${{ jobs['python-distributions'].outputs.artifact_suffix }}"
+    )
+    assert outputs["windows_artifact_suffix"]["value"] == (
+        "${{ jobs['windows-app'].outputs.artifact_suffix }}"
+    )
+    assert release_workflow["jobs"]["python-distributions"]["outputs"]["artifact_suffix"] == (
+        "${{ github.run_attempt }}"
+    )
+    assert release_workflow["jobs"]["windows-app"]["outputs"]["artifact_suffix"] == (
+        "${{ github.run_attempt }}"
+    )
+
+
 def test_coordinated_release_requires_explicit_identity_and_external_readiness():
     path = REPO_ROOT / ".github" / "workflows" / "coordinated-release.yml"
     workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
