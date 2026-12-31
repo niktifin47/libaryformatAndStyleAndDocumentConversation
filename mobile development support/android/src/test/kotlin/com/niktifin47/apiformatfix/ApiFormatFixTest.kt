@@ -443,6 +443,47 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun pdfFileConversionLifecycleSupportsSuccessFailureThenSuccess() {
+        val context = RuntimeEnvironment.getApplication()
+        val markdownInput = Files.createTempFile("pdf-lifecycle-input-", ".md")
+        val renderedPdf = Files.createTempFile("pdf-lifecycle-rendered-", ".pdf")
+        val malformedPdf = Files.createTempFile("pdf-lifecycle-malformed-", ".pdf")
+        val roundTripMarkdown = Files.createTempFile("pdf-lifecycle-roundtrip-", ".md")
+        try {
+            Files.write(
+                markdownInput,
+                "# Lifecycle check\n\n- First render\n- Second render".toByteArray(Charsets.UTF_8),
+            )
+            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
+            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
+
+            val renderedBytes = Files.readAllBytes(renderedPdf)
+            assertTrue(String(renderedBytes, 0, 4) == "%PDF")
+            PDDocument.load(ByteArrayInputStream(renderedBytes)).use { parsed ->
+                assertTrue(parsed.numberOfPages >= 1)
+            }
+
+            Files.write(malformedPdf, "%PDF-1.7\nbroken".toByteArray(Charsets.UTF_8))
+            assertThrows(DocumentParseException::class.java) {
+                ApiFormatFix.formatFile(context, malformedPdf.toFile(), roundTripMarkdown.toFile())
+            }
+            assertTrue(Files.deleteIfExists(malformedPdf))
+
+            ApiFormatFix.formatFile(context, renderedPdf.toFile(), roundTripMarkdown.toFile())
+            val roundTripText = Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8)
+            assertTrue("Lifecycle check" in roundTripText)
+            assertTrue("First render" in roundTripText)
+            assertTrue(Files.deleteIfExists(renderedPdf))
+            assertTrue(Files.deleteIfExists(roundTripMarkdown))
+        } finally {
+            Files.deleteIfExists(markdownInput)
+            Files.deleteIfExists(renderedPdf)
+            Files.deleteIfExists(malformedPdf)
+            Files.deleteIfExists(roundTripMarkdown)
+        }
+    }
+
+    @Test
     fun scannedPdfWithoutTextLayerReturnsEmptyText() {
         val context = RuntimeEnvironment.getApplication()
         val scannedPdf = PDDocument().use { document ->

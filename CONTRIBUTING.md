@@ -672,6 +672,21 @@ errors or skips, and 1214/1291 lines, 828/964 branches and 68/68 color branches.
 The fixture edit was restored. Neither production exclusions nor CI failure
 logging changed.
 
+### X04 PDF initialization and resource lifecycle evidence
+
+Issue #376 adds `pdfFileConversionLifecycleSupportsSuccessFailureThenSuccess` to
+the Robolectric Android suite. The test uses `RuntimeEnvironment.getApplication()`
+for the full conversion lifecycle and verifies:
+
+- first and repeated Markdown-to-PDF file conversions both succeed;
+- a malformed PDF conversion fails with `DocumentParseException` between those
+  successful conversions;
+- after each conversion path, generated and malformed files can be reopened and
+  deleted, confirming resources are closed.
+
+The assertions stay on public outcomes only (success/failure, round-tripped
+content, and file accessibility), not private PDFBox internals.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
