@@ -681,8 +681,8 @@ for the full conversion lifecycle and verifies:
 - first and repeated Markdown-to-PDF file conversions both succeed;
 - a malformed PDF conversion fails with `DocumentParseException` between those
   successful conversions;
-- after each conversion path, generated and malformed files can be reopened and
-  deleted, confirming resources are closed.
+- generated files can be read again, and the malformed input and outputs can be
+  deleted; these checks establish file accessibility, not PDFBox resource closure.
 
 The assertions stay on public outcomes only (success/failure, round-tripped
 content, and file accessibility), not private PDFBox internals.
