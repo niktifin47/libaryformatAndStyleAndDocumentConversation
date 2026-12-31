@@ -755,6 +755,21 @@ flake rates or cover cold-start failures across fresh devices. Keep emulator
 CI deferred; a proposal still needs repeated runs on a pinned hosted runner,
 failure artifacts, and an agreed runtime budget.
 
+### X10 bounded emulator lane decision (2026-12-31)
+
+Issue #379 requires either adding a separately scoped emulator lane or recording
+a reasoned deferral after #312 evidence and explicit owner approval. The #312
+evidence confirms local repeatability on one host, but it does not provide
+hosted-runner flake-rate data or cold-start failure behavior across fresh
+devices. Objective-X prerequisites are also incomplete: #375 (X03), #376 (X04),
+and #300 (X07) remain open.
+
+Decision: keep emulator CI deferred and do not add a new workflow lane yet.
+Continue requiring Robolectric unit coverage in CI while collecting the missing
+hosted-runner evidence and objective prerequisites needed for a bounded lane
+proposal with pinned image/API/ABI, boot and test timeouts, instrumentation
+reports, and device logs.
+
 ## Coverage checks
 
 The shared `test-fixtures/oklch.json` vectors trigger all three platform checks.
