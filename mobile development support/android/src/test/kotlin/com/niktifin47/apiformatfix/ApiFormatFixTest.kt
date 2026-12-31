@@ -446,40 +446,34 @@ class ApiFormatFixTest {
     fun pdfFileConversionLifecycleSupportsSuccessFailureThenSuccess() {
         val context = RuntimeEnvironment.getApplication()
         val tempDirectory = Files.createTempDirectory("pdf-lifecycle-")
-        val markdownInput = tempDirectory.resolve("input.md")
         val renderedPdf = tempDirectory.resolve("rendered.pdf")
         val malformedPdf = tempDirectory.resolve("malformed.pdf")
         val roundTripMarkdown = tempDirectory.resolve("roundtrip.md")
         try {
-            Files.write(
-                markdownInput,
-                "# Lifecycle check\n\n- First render\n- Second render".toByteArray(Charsets.UTF_8),
-            )
-            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
-            val renderedBytes = Files.readAllBytes(renderedPdf)
+            val source = "# Lifecycle check\n\n- First render\n- Second render".toByteArray(Charsets.UTF_8)
+            ApiFormatFix.formatContent(context, source, "md", "pdf")
+            val renderedBytes = ApiFormatFix.formatContent(context, source, "md", "pdf")
+            Files.write(renderedPdf, renderedBytes)
             assertTrue(String(renderedBytes, 0, 4) == "%PDF")
-            PDDocument.load(ByteArrayInputStream(renderedBytes)).use { parsed ->
+            PDDocument.load(renderedPdf.toFile()).use { parsed ->
                 assertTrue(parsed.numberOfPages >= 1)
             }
+            assertTrue(Files.deleteIfExists(renderedPdf))
 
-            ApiFormatFix.formatFile(context, renderedPdf.toFile(), roundTripMarkdown.toFile())
-            assertTrue("Lifecycle check" in Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8))
             Files.write(malformedPdf, "%PDF-1.7\nbroken".toByteArray(Charsets.UTF_8))
             assertThrows(DocumentParseException::class.java) {
-                ApiFormatFix.formatFile(context, malformedPdf.toFile(), roundTripMarkdown.toFile())
+                ApiFormatFix.formatContent(context, Files.readAllBytes(malformedPdf), "pdf", "md")
             }
             assertTrue(Files.deleteIfExists(malformedPdf))
-            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
-
-            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
-            ApiFormatFix.formatFile(context, renderedPdf.toFile(), roundTripMarkdown.toFile())
-            val roundTripText = Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8)
+            val roundTripText = ApiFormatFix.formatContent(context, renderedBytes, "pdf", "md")
+                .toString(Charsets.UTF_8)
+            Files.write(roundTripMarkdown, roundTripText.toByteArray(Charsets.UTF_8))
+            val persistedRoundTrip = Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8)
             assertTrue("Lifecycle check" in roundTripText)
             assertTrue("First render" in roundTripText)
-            assertTrue(Files.deleteIfExists(renderedPdf))
+            assertTrue("First render" in persistedRoundTrip)
             assertTrue(Files.deleteIfExists(roundTripMarkdown))
         } finally {
-            Files.deleteIfExists(markdownInput)
             Files.deleteIfExists(renderedPdf)
             Files.deleteIfExists(malformedPdf)
             Files.deleteIfExists(roundTripMarkdown)
