@@ -689,6 +689,28 @@ device. These tests run separately from the Robolectric unit tests and are not
 currently run by CI. Reports are written under
 `android/build/reports/androidTests/connected/`.
 
+### X03 API compatibility conversion check
+
+Issue #375 tracks running the same high-risk conversion checks on API 23 and a
+current supported image. Use
+`ConversionCompatibilityInstrumentedTest` in
+[mobile development support/android/src/androidTest/kotlin/com/niktifin47/apiformatfix/ConversionCompatibilityInstrumentedTest.kt](mobile%20development%20support/android/src/androidTest/kotlin/com/niktifin47/apiformatfix/ConversionCompatibilityInstrumentedTest.kt).
+It exercises asset initialization, UTF-8 round trips, renderer differences
+(HTML, DOCX and PDF), and file I/O replacement.
+
+Run the same class once per target image and keep each run's output separate:
+
+```powershell
+set ANDROID_SERIAL=<api23-device-id>
+.\gradlew.bat :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.niktifin47.apiformatfix.ConversionCompatibilityInstrumentedTest --no-daemon --console=plain
+
+set ANDROID_SERIAL=<current-device-id>
+.\gradlew.bat :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.niktifin47.apiformatfix.ConversionCompatibilityInstrumentedTest --no-daemon --console=plain
+```
+
+Record device model, API level, ABI, pass/fail/skip counts, and report
+locations. Keep these records distinct from Robolectric/JVM test evidence.
+
 ### Emulator CI evaluation (2026-12-06)
 
 The three instrumentation tests cover shared color vectors, invalid components,
