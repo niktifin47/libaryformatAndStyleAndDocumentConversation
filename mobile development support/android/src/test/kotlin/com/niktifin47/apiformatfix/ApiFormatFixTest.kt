@@ -481,7 +481,6 @@ class ApiFormatFixTest {
             Files.deleteIfExists(renderedPdf)
             Files.deleteIfExists(malformedPdf)
             Files.deleteIfExists(roundTripMarkdown)
-            Files.deleteIfExists(tempDirectory)
         }
     }
 
