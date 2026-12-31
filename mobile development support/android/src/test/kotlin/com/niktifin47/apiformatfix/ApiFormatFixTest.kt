@@ -456,8 +456,6 @@ class ApiFormatFixTest {
                 "# Lifecycle check\n\n- First render\n- Second render".toByteArray(Charsets.UTF_8),
             )
             ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
-            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
-
             val renderedBytes = Files.readAllBytes(renderedPdf)
             assertTrue(String(renderedBytes, 0, 4) == "%PDF")
             PDDocument.load(ByteArrayInputStream(renderedBytes)).use { parsed ->
@@ -469,6 +467,7 @@ class ApiFormatFixTest {
                 ApiFormatFix.formatFile(context, malformedPdf.toFile(), roundTripMarkdown.toFile())
             }
             assertTrue(Files.deleteIfExists(malformedPdf))
+            ApiFormatFix.formatFile(context, markdownInput.toFile(), renderedPdf.toFile())
 
             ApiFormatFix.formatFile(context, renderedPdf.toFile(), roundTripMarkdown.toFile())
             val roundTripText = Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8)
