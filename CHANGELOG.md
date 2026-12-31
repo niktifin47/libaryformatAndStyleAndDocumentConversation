@@ -1,5 +1,9 @@
 ﻿# Changelog
 
+## 0.4.0 - 2026-12-31
+### Added
+- Coordinated release approval, recovery, and validation guardrails are now documented as the release baseline for owner-approved Maven Central and PyPI publication.
+
 ## 0.3.0 - 2026-12-09
 ### Added
 - Python and Node CLI features including JSON errors, stdin/stdout conversion, batch processing, custom style files, and theme previews.
