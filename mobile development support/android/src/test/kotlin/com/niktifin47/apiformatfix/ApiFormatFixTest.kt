@@ -445,10 +445,11 @@ class ApiFormatFixTest {
     @Test
     fun pdfFileConversionLifecycleSupportsSuccessFailureThenSuccess() {
         val context = RuntimeEnvironment.getApplication()
-        val markdownInput = Files.createTempFile("pdf-lifecycle-input-", ".md")
-        val renderedPdf = Files.createTempFile("pdf-lifecycle-rendered-", ".pdf")
-        val malformedPdf = Files.createTempFile("pdf-lifecycle-malformed-", ".pdf")
-        val roundTripMarkdown = Files.createTempFile("pdf-lifecycle-roundtrip-", ".md")
+        val tempDirectory = Files.createTempDirectory("pdf-lifecycle-")
+        val markdownInput = tempDirectory.resolve("input.md")
+        val renderedPdf = tempDirectory.resolve("rendered.pdf")
+        val malformedPdf = tempDirectory.resolve("malformed.pdf")
+        val roundTripMarkdown = tempDirectory.resolve("roundtrip.md")
         try {
             Files.write(
                 markdownInput,
@@ -480,6 +481,7 @@ class ApiFormatFixTest {
             Files.deleteIfExists(renderedPdf)
             Files.deleteIfExists(malformedPdf)
             Files.deleteIfExists(roundTripMarkdown)
+            Files.deleteIfExists(tempDirectory)
         }
     }
 
