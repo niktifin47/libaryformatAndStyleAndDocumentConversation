@@ -1,8 +1,8 @@
 import unicodedata
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .models import Document, DocumentBlock
+from .models import Document
 
 
 @dataclass(frozen=True)
@@ -45,9 +45,9 @@ def remove_suspicious_characters(document: Document) -> Document:
     """Return a copy with controls removed and unusual whitespace normalized."""
     return Document(
         tuple(
-            DocumentBlock(
-                block.kind,
-                "".join(
+            replace(
+                block,
+                text="".join(
                     " "
                     if character.isspace() and character not in "\t\n\r "
                     else character

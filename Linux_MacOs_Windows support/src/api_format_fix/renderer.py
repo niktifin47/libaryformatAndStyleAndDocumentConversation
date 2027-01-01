@@ -222,6 +222,22 @@ def _normalize_suffix(format_name: str) -> str:
     return suffix if suffix.startswith(".") else f".{suffix}"
 
 
+def _read_input_bytes(stream: BinaryIO, max_bytes: int | None) -> bytes:
+    """Read one byte past the limit for size checks without allocating the entire budget."""
+    if max_bytes is None:
+        return stream.read()
+
+    data = BytesIO()
+    remaining = max_bytes + 1
+    while remaining:
+        chunk = stream.read(min(remaining, 64 * 1024))
+        if not chunk:
+            break
+        data.write(chunk)
+        remaining -= len(chunk)
+    return data.getvalue()
+
+
 def _check_input_size(size: int, suffix: str, limits: ResourceLimits | None) -> None:
     if limits and limits.max_input_bytes is not None and size > limits.max_input_bytes:
         raise ResourceLimitError(
@@ -268,6 +284,7 @@ def _check_zip_directory_stream(stream: BinaryIO, suffix: str) -> None:
         end_record = tail[end_relative : end_relative + 22]
         entries = int.from_bytes(end_record[10:12], "little")
         directory_size = int.from_bytes(end_record[12:16], "little")
+        directory_offset = int.from_bytes(end_record[16:20], "little")
         directory_end = end_offset
 
         if end_offset >= 20:
@@ -296,6 +313,7 @@ def _check_zip_directory_stream(stream: BinaryIO, suffix: str) -> None:
                     zip64_position = candidate
                     entries = int.from_bytes(header[32:40], "little")
                     directory_size = int.from_bytes(header[40:48], "little")
+                    directory_offset = int.from_bytes(header[48:56], "little")
             if zip64_position is None:
                 raise DocumentParseError(
                     f"Could not read {format_name} document: malformed ZIP64 end record."
@@ -312,7 +330,8 @@ def _check_zip_directory_stream(stream: BinaryIO, suffix: str) -> None:
                 f"({_MAX_ZIP_CENTRAL_DIRECTORY_BYTES} bytes)."
             )
         directory_start = directory_end - directory_size
-        if directory_start < 0:
+        # A prepended file can shift the directory forward, never backward.
+        if directory_start < directory_offset:
             raise DocumentParseError(
                 f"Could not read {format_name} document: malformed ZIP central directory."
             )
@@ -522,6 +541,7 @@ def _load_binary_document(
     if suffix == ".docx":
         try:
             from docx import Document as WordDocument
+            from docx.opc.constants import RELATIONSHIP_TYPE as RT
             from docx.opc.exceptions import PackageNotFoundError
             from docx.oxml.ns import qn
             from docx.table import Table
@@ -537,12 +557,25 @@ def _load_binary_document(
             _check_zip_directory_limits(source, suffix)
             _check_decompressed_xml_parts(source, suffix, limits)
             word_document = WordDocument(source)
+        except KeyError as error:
+            raise DocumentParseError(
+                "Could not read DOCX document: missing required package entry."
+            ) from error
         except (BadZipFile, PackageNotFoundError, XMLSyntaxError) as error:
             raise DocumentParseError(f"Could not read DOCX document: {error}") from error
+
+        # The numbering_part property tries to create a part when none was supplied.
+        try:
+            numbering_part = word_document.part.part_related_by(RT.NUMBERING)
+        except KeyError:
+            abstract_numbers = numbers = ()
+        else:
+            abstract_numbers = numbering_part.element.findall(qn("w:abstractNum"))
+            numbers = numbering_part.element.findall(qn("w:num"))
+
         numbering = {}
-        numbering_element = word_document.part.numbering_part.element
         abstract_levels = {}
-        for abstract in numbering_element.findall(qn("w:abstractNum")):
+        for abstract in abstract_numbers:
             abstract_id = abstract.get(qn("w:abstractNumId"))
             if abstract_id is None:
                 continue
@@ -560,7 +593,7 @@ def _load_binary_document(
                     start_value,
                 )
             abstract_levels[abstract_id] = levels
-        for number in numbering_element.findall(qn("w:num")):
+        for number in numbers:
             num_id = number.get(qn("w:numId"))
             abstract_id_element = number.find(qn("w:abstractNumId"))
             if num_id is None or abstract_id_element is None:
@@ -848,7 +881,7 @@ def _load_document(
     try:
         if limits and limits.max_input_bytes is not None:
             with path.open("rb") as source:
-                data = source.read(limits.max_input_bytes + 1)
+                data = _read_input_bytes(source, limits.max_input_bytes)
             _check_input_size(len(data), suffix, limits)
             if suffix in _TEXT_FORMATS or suffix == ".rtf":
                 document = _load_text_document_from_bytes(data, suffix)
@@ -1188,7 +1221,9 @@ def render_document(
         return _render_markdown(document)
     if suffix == ".html":
         return _render_html(document, template, colors)
-    raise ValueError(f"Output format {suffix!r} requires a destination path. Use format_file().")
+    raise UnsupportedFormatError(
+        f"Output format {suffix!r} produces binary data. Use format_content() or format_file()."
+    )
 
 
 def format_content(

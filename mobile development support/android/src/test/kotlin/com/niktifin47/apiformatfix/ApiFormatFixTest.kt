@@ -108,6 +108,19 @@ class ApiFormatFixTest {
     }
 
     @Test
+    fun pdfKeepsExplicitDocxLineBreaksAroundStyledText() {
+        val source = docxWithDocumentXml(
+            """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body><w:p><w:r><w:t>First</w:t><w:br/><w:t>**Second**</w:t><w:cr/><w:t>Last</w:t></w:r></w:p></w:body>
+            </w:document>""",
+        )
+        val pdf = ApiFormatFix.formatContent(RuntimeEnvironment.getApplication(), source, "docx", "pdf")
+        val text = PDDocument.load(ByteArrayInputStream(pdf)).use(PDFTextStripper()::getText)
+
+        assertEquals(listOf("First", "Second", "Last"), text.trim().lines())
+    }
+
+    @Test
     fun textFormattingEscapesInputAndAppliesPreset() {
         val html = ApiFormatFix.formatText(
             "# <script>alert(1)</script>\n\n**Safe**",

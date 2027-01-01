@@ -18,8 +18,8 @@
 The npm coverage-tool chain previously resolved vulnerable `glob@7.2.3`
 through `c8` and `test-exclude` (GHSA-c6wh-w8c3-cv3g, affecting `glob` through
 14.0.5). It is development-only; the production-only audit found no
-vulnerabilities. The lockfile now uses `c8@12.0.0` with scoped overrides to
-`glob@14.0.6` and `minimatch@11.0.10`. Keep the overrides until upstream
+vulnerabilities. Keep the [scoped coverage-tool overrides](npm%20package/package.json)
+for `glob` and `minimatch` until upstream
 dependency ranges include patched versions, and verify changes with `npm audit`
 and `npm run coverage`. This dev-tooling update introduces no platform-specific
 behavior.
@@ -62,10 +62,9 @@ The check compares source versions to the latest release heading; it does not
 validate Git tags, require a version to be published, or change the release
 workflow. npm publication remains separate from the GitHub/PyPI release.
 
-No version-alignment policy has been decided. Keep the current Python `0.3.0`
-and Maven `0.1` values unchanged until a separate release-version decision.
-Coordinated releases take independent, explicit Python and Maven versions; the
-Python tag is `v<Python version>`.
+Maven is versioned independently of the changelog, Python, and npm.
+Coordinated releases take explicit Python and Maven versions; the Python
+tag is `v<Python version>`.
 
 ### Coordinated release preflight
 
@@ -710,17 +709,18 @@ Issue #375 tracks running the same high-risk conversion checks on API 23 and a
 current supported image. Use
 `ConversionCompatibilityInstrumentedTest` in
 [mobile development support/android/src/androidTest/kotlin/com/niktifin47/apiformatfix/ConversionCompatibilityInstrumentedTest.kt](mobile%20development%20support/android/src/androidTest/kotlin/com/niktifin47/apiformatfix/ConversionCompatibilityInstrumentedTest.kt).
-It exercises asset initialization, UTF-8 round trips, renderer differences
-(HTML, DOCX and PDF), and file I/O replacement.
+It checks the shared HTML snapshot in memory and on disk, UTF-8 text through
+DOCX to Markdown (TXT is input-only), and Markdown through DOCX and PDF.
 
 Run the same class once per target image and keep each run's output separate:
 
 ```powershell
-set ANDROID_SERIAL=<api23-device-id>
-.\gradlew.bat :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.niktifin47.apiformatfix.ConversionCompatibilityInstrumentedTest --no-daemon --console=plain
+$testClass = 'com.niktifin47.apiformatfix.ConversionCompatibilityInstrumentedTest'
+$env:ANDROID_SERIAL = '<api23-device-id>'
+.\gradlew.bat :android:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$testClass" --no-daemon --console=plain
 
-set ANDROID_SERIAL=<current-device-id>
-.\gradlew.bat :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.niktifin47.apiformatfix.ConversionCompatibilityInstrumentedTest --no-daemon --console=plain
+$env:ANDROID_SERIAL = '<current-device-id>'
+.\gradlew.bat :android:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=$testClass" --no-daemon --console=plain
 ```
 
 Record device model, API level, ABI, pass/fail/skip counts, and report
@@ -942,7 +942,7 @@ families were present:
 | Python wheel and source archive | Both are built by `python-distributions` and sent to PyPI. |
 | Windows CLI ZIP | Built separately on Windows for the GitHub Release. |
 | CycloneDX SBOMs | One `.cdx.json` accompanies the wheel, source archive, and Windows ZIP; PyPI receives none of them. |
-| WinGet manifests | The three `niktifin47.APIFormatFix*.yaml` files are attached, but publication to `winget-pkgs` remains a manual, maintainer-controlled action. |
+| WinGet manifests | Check the installer checksum and confirm the package and release-note links point to the canonical repository. The three `niktifin47.APIFormatFix*.yaml` files are attached, but publication to `winget-pkgs` remains a manual, maintainer-controlled action. |
 | Checksums | `SHA256SUMS.txt` covers files collected under `release-assets` before the GitHub Release upload. |
 | GitHub build provenance | `actions/attest` covers the Python wheel and Windows ZIP before publication, not the source archive, SBOMs, manifests, or checksum file. |
 | PyPI distribution attestations | The PyPI publisher produces a `.publish.attestation` file for each Python distribution; the release workflow's wildcard upload also attached these files to the v0.3.0 GitHub Release. |

@@ -492,6 +492,7 @@ test("DOCX numbering preserves ordered, bulleted, and restarted lists", async ()
     markdown,
     "1. First\n2. Second\n\n- Bullet\n\n1. Restarted\n\n4. Started at four\n\n7. Nested level starts at seven\n",
   );
+  assert.equal(await formatContent(bytes, ".docx", ".md", { removeHiddenCharacters: true }), markdown);
   const html = await formatContent(bytes, ".docx", ".html");
   assert.match(html, /<ol>\s*<li>First<\/li>\s*<li>Second<\/li>\s*<\/ol>/);
   assert.match(html, /<ul>\s*<li>Bullet<\/li>\s*<\/ul>/);

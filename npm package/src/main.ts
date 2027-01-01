@@ -299,9 +299,9 @@ export async function main(argv: readonly string[], io: CliIo = processIo()): Pr
     for (const [source, destination] of jobs) {
       let removeHiddenCharacters = Boolean(values["remove-hidden-characters"]);
       const inMemory = source === undefined || source === "-" || destination === "-";
-      if (!inMemory && !removeHiddenCharacters) {
+      if (io.stdinIsTTY && !inMemory && !removeHiddenCharacters) {
         const findings = await inspectFile(source, limits, inputFormat);
-        if (findings.length > 0 && io.stdinIsTTY) {
+        if (findings.length > 0) {
           const answer = await io.prompt(
             `Found ${findings.length} suspicious invisible/control character(s). ` +
               "Remove them before formatting? [y/N] ",
