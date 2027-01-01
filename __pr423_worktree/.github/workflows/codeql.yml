@@ -1,0 +1,113 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_call:
+    inputs:
+      approved_commit:
+        description: Exact commit to analyze for an approved release
+        required: false
+        type: string
+      force_all_languages:
+        description: Run every configured language for release validation
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+  pull-requests: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      has-languages: ${{ steps.matrix.outputs.has-languages }}
+      android-code: ${{ steps.platforms.outputs.android-code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit || github.event.pull_request.head.sha || github.sha }}
+      - id: platforms
+        if: ${{ github.event_name != 'schedule' && inputs.force_all_languages != true }}
+        uses: ./.github/actions/platform-changes
+      - id: matrix
+        shell: bash
+        env:
+          SCHEDULED: ${{ github.event_name == 'schedule' }}
+          PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
+          FORCE_ALL_LANGUAGES: ${{ inputs.force_all_languages }}
+          PYTHON: ${{ steps.platforms.outputs.python }}
+          ANDROID_CODE: ${{ steps.platforms.outputs.android-code }}
+          NPM: ${{ steps.platforms.outputs.npm }}
+        run: |
+          if [ "$FORCE_ALL_LANGUAGES" = "true" ]; then
+            matrix='[{"language":"python","build-mode":"none"},{"language":"java-kotlin","build-mode":"manual"},{"language":"javascript-typescript","build-mode":"none"}]'
+          else
+            matrix="$(jq -cn --arg scheduled "$SCHEDULED" --arg pr "$PULL_REQUEST" --arg python "$PYTHON" \
+              --arg android_code "$ANDROID_CODE" --arg npm "$NPM" '
+              [
+                if $scheduled == "true" or $python == "true" or
+                  ($pr == "true" and $python != "true" and $android_code != "true" and $npm != "true")
+                  then {"language":"python","build-mode":"none"} else empty end,
+                if $scheduled == "true" or $android_code == "true" then {"language":"java-kotlin","build-mode":"manual"} else empty end,
+                if $scheduled == "true" or $npm == "true" then {"language":"javascript-typescript","build-mode":"none"} else empty end
+              ]')"
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          if [ "$matrix" = '[]' ]; then
+            echo "has-languages=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-languages=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  analyze:
+    needs: changes
+    if: ${{ needs.changes.outputs.has-languages == 'true' }}
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.approved_commit || github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.language == 'java-kotlin'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        if: matrix.language == 'java-kotlin'
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        if: matrix.language == 'java-kotlin'
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
+      - name: Build Android library for CodeQL
+        if: matrix.language == 'java-kotlin'
+        working-directory: mobile development support
+        run: bash ./gradlew :android:assembleDebug --no-daemon
+
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
