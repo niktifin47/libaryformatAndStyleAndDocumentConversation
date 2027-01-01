@@ -936,12 +936,6 @@ ${output.joinToString("\n")}
                         "word/numbering.xml" -> numberingXml = contents
                     }
                 }
-                if (entryCount == 0) {
-                    throw DocumentParseException(
-                        "Could not read DOCX document: invalid ZIP archive.",
-                        java.util.zip.ZipException("No ZIP entries."),
-                    )
-                }
                 if (entryCount != entries.size) {
                     throw DocumentParseException("Could not read DOCX document: inconsistent ZIP entry count.")
                 }
@@ -1229,7 +1223,6 @@ ${output.joinToString("\n")}
         if (data.size < 22) {
             throw DocumentParseException(
                 "Could not read DOCX document: truncated ZIP archive (missing end record).",
-                java.util.zip.ZipException("Truncated ZIP archive."),
             )
         }
         val lastPossibleOffset = data.size - 22

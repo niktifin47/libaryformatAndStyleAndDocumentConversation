@@ -360,19 +360,6 @@ existing evidence or a proposed extension.
 | 9 | `renderPdf` line 1501 and `documentXml` line 1309: 2 | Ordered-list starts/fallbacks must remain consistent across outputs. Reuse the existing DOCX numbering case with cleanup on/off and separate numbering groups (W02). |
 | 10 | `strongSpans` line 1573: 1 | Newlines within bold spans must retain text order and emphasis boundaries. Add a multiline strong-span rendering case (U05/W06). |
 
-### U03 parser error assertion guidance
-
-For reader-failure tests, assert the public exception category and the
-document-specific diagnostic prefix, then assert a preserved cause only when
-the parser boundary has one. Exercise malformed ZIP/XML/PDF input without
-checking private payload text, and verify that a thrown error prevents partial
-success. Seed a concrete parser failure in the test: a malformed DOCX XML part,
-an invalid ZIP container, or truncated PDF bytes must make the assertion fail
-if the public diagnostic or cause-preserving handling is removed. Keep malformed
-document fixtures synthetic and add shared cases to
-`test-fixtures/cross-platform-contract.json` when Python, npm, and Android should
-retain the same exception category.
-
 Kotlin-generated default-argument/data-class methods and null-check/elvis
 branches remain in the report. A missed fallback such as `orderedNumberIds[index]
 ?: 2` may be unreachable under current parser invariants; do not manufacture
