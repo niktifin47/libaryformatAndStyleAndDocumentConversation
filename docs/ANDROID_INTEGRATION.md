@@ -66,8 +66,9 @@ declared as a transitive dependency.
 ## Add the local module
 
 Use a tested source revision (commit SHA or tag) as a sibling checkout or Git
-submodule. The current module uses JDK 17, Gradle 9.9.3, Android Gradle Plugin
-9.5.3 with built-in Kotlin, `compileSdk` 35, `minSdk` 23, and AndroidX.
+submodule. The current module uses JDK 17, the
+[pinned Gradle wrapper](../mobile%20development%20support/gradle/wrapper/gradle-wrapper.properties),
+Android Gradle Plugin 9.5.3 with built-in Kotlin, `compileSdk` 35, `minSdk` 23, and AndroidX.
 Use a compatible application toolchain with Android SDK Platform 35 and
 Build Tools 35.0.0 installed. The application's `minSdk` must be at least 23.
 
@@ -117,6 +118,15 @@ Gradle build; those tests use the toolkit's shared fixtures.
 To verify dependency wiring, run
 `./gradlew :app:dependencyInsight --dependency pdfbox-android --configuration debugRuntimeClasspath`.
 The report should show `pdfbox-android` arriving through `project ':api-format-fix'`.
+
+## PDF fonts on Android 6.0
+
+On API 23, PDFBox's system-font reader can recurse until the stack overflows.
+The toolkit initializes the standard PDF fonts with PDFBox's bundled fallback
+on that API level only. It restores the previous font-load setting immediately,
+but PDFBox caches its font provider for the process. Applications that also use
+PDFBox directly can therefore see different substitutions for non-embedded
+fonts. API 24 and later keep the normal font-loading behavior.
 
 ## File conversion
 

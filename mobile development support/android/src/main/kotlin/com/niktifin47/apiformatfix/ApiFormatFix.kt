@@ -1,9 +1,11 @@
 package com.niktifin47.apiformatfix
 
 import android.content.Context
+import android.os.Build
 import android.system.ErrnoException
 import android.system.Os
 import android.util.Xml
+import com.tom_roush.pdfbox.android.PDFBoxConfig
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -925,6 +927,8 @@ ${output.joinToString("\n")}
                         retained,
                         expected.uncompressedSize,
                     )
+                    // API 23 finalizes data-descriptor sizes and CRC when the entry closes.
+                    zip.closeEntry()
                     if (entry.compressedSize != expected.compressedSize || entry.crc != expected.crc) {
                         throw DocumentParseException(
                             "Could not read DOCX document: inconsistent ZIP entry metadata.",
@@ -961,7 +965,7 @@ ${output.joinToString("\n")}
             var extractedChars = 0L
             var insideParagraph = false
             var runDepth = 0
-            var deletedDepth = 0
+            var ignoredDepth = 0
             var hasNumbering = false
             var numId: String? = null
             var numberingLevel = 0
@@ -975,28 +979,31 @@ ${output.joinToString("\n")}
             }
             var event = parser.eventType
             while (event != XmlPullParser.END_DOCUMENT) {
-                when (event) {
-                    XmlPullParser.START_TAG -> {
-                        if (parser.depth == 1 && rootClosed) {
-                            throw XmlPullParserException("Multiple DOCX XML roots.")
+                if (event == XmlPullParser.START_TAG) {
+                    if (parser.depth == 1 && rootClosed) {
+                        throw XmlPullParserException("Multiple DOCX XML roots.")
+                    }
+                    checkXmlDepth(parser)
+                }
+                when {
+                    ignoredDepth > 0 -> {
+                        if (event == XmlPullParser.END_TAG && parser.depth == ignoredDepth) {
+                            ignoredDepth = 0
                         }
-                        checkXmlDepth(parser)
+                    }
+                    event == XmlPullParser.START_TAG -> {
                         when (parser.name) {
+                            "del", "txbxContent" -> ignoredDepth = parser.depth
                             "p" -> {
                                 insideParagraph = true
                                 runDepth = 0
-                                deletedDepth = 0
                                 hasNumbering = false
                                 numId = null
                                 numberingLevel = 0
                                 paragraphStyle = ""
                                 paragraphText = StringBuilder()
                             }
-                            "r" -> if (insideParagraph && deletedDepth == 0) runDepth = parser.depth
-                            "del" -> if (insideParagraph) {
-                                runDepth = 0
-                                deletedDepth = parser.depth
-                            }
+                            "r" -> if (insideParagraph) runDepth = parser.depth
                             "pStyle" -> if (insideParagraph) {
                                 paragraphStyle = parser.getAttributeValue(WORD_NAMESPACE, "val")
                                     ?: parser.getAttributeValue(null, "val")
@@ -1012,24 +1019,23 @@ ${output.joinToString("\n")}
                                     ?: parser.getAttributeValue(null, "val")
                                 numberingLevel = value?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
                             }
-                            "t" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            "t" -> if (insideParagraph && runDepth > 0) {
                                 appendParagraphText(parser.nextText())
                             }
-                            "tab", "ptab" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            "tab", "ptab" -> if (insideParagraph && runDepth > 0) {
                                 appendParagraphText("\t")
                             }
-                            "br" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            "br" -> if (insideParagraph && runDepth > 0) {
                                 val type = parser.getAttributeValue(WORD_NAMESPACE, "type")
                                     ?: parser.getAttributeValue(null, "type")
                                 if (type == null || type == "textWrapping") appendParagraphText("\n")
                             }
-                            "cr" -> if (insideParagraph && runDepth > 0 && deletedDepth == 0) {
+                            "cr" -> if (insideParagraph && runDepth > 0) {
                                 appendParagraphText("\n")
                             }
                         }
                     }
-                    XmlPullParser.END_TAG -> when {
-                        parser.name == "del" && parser.depth == deletedDepth -> deletedDepth = 0
+                    event == XmlPullParser.END_TAG -> when {
                         parser.name == "r" && parser.depth == runDepth -> runDepth = 0
                         parser.name == "p" && insideParagraph -> {
                             val heading = Regex("heading\\s*(\\d+)", RegexOption.IGNORE_CASE)
@@ -1616,12 +1622,29 @@ $headings
         zip.closeEntry()
     }
 
+    // FontBox's file-backed reader recurses on API 23. Initialize the cached
+    // standard fonts once using PDFBox's bundled fallback instead.
+    private val api23StandardFonts = lazy {
+        val previous = PDFBoxConfig.getFontLoadLevel()
+        try {
+            PDFBoxConfig.setFontLoadLevel(PDFBoxConfig.FontLoadLevel.NONE)
+            PDType1Font.HELVETICA
+        } finally {
+            PDFBoxConfig.setFontLoadLevel(previous)
+        }
+    }
+
+    private fun initializePdfBox(context: Context) {
+        PDFBoxResourceLoader.init(context.applicationContext)
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.M) api23StandardFonts.value
+    }
+
     private fun parsePdf(
         context: Context,
         data: ByteArray,
         limits: ResourceLimits?,
     ): List<DocumentBlock> {
-        PDFBoxResourceLoader.init(context.applicationContext)
+        initializePdfBox(context)
         try {
             PDDocument.load(ByteArrayInputStream(data)).use { pdf ->
                 if (pdf.isEncrypted) {
@@ -1694,7 +1717,7 @@ $headings
     }
 
     private fun renderPdf(context: Context, document: List<DocumentBlock>, style: DocumentStyle): ByteArray {
-        PDFBoxResourceLoader.init(context.applicationContext)
+        initializePdfBox(context)
         val output = ByteArrayOutputStream()
         PDDocument().use { pdf ->
             var page = PDPage(PDRectangle.LETTER)
@@ -1811,7 +1834,8 @@ $headings
             val character = String(Character.toChars(codePoint))
             result.append(
                 try {
-                    font.getStringWidth(character)
+                    // Explicit breaks are layout instructions, not font glyphs.
+                    if (codePoint != '\n'.code) font.getStringWidth(character)
                     character
                 } catch (_: IllegalArgumentException) {
                     "?"

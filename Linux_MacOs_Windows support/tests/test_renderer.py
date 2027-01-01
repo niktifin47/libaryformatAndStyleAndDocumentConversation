@@ -553,6 +553,18 @@ def test_resource_limits_count_utf8_bytes_and_cover_file_inputs(tmp_path: Path):
         format_file(source, destination, resource_limits=ResourceLimits(max_input_bytes=1))
 
 
+def test_file_byte_limit_does_not_determine_allocation_size(tmp_path: Path):
+    source = tmp_path / "source.md"
+    destination = tmp_path / "result.md"
+    text = "x" * 65_535 + "\u00e9"
+    source.write_bytes(text.encode("utf-8"))
+
+    format_file(source, destination, resource_limits=ResourceLimits(max_input_bytes=sys.maxsize))
+    assert destination.read_text(encoding="utf-8") == text + "\n"
+    with pytest.raises(ResourceLimitError, match="max_input_bytes"):
+        api_format_fix.inspect_file(source, ResourceLimits(max_input_bytes=65_536))
+
+
 def test_input_limits_are_unlimited_when_omitted(tmp_path: Path):
     source = "é" * 32_768
     source_path = tmp_path / "input.md"
@@ -785,8 +797,7 @@ def test_malformed_zip_directory_metadata_current_python_behavior(suffix: str):
 
     offset = bytearray(source)
     offset[end + 16 : end + 20] = (directory + 1).to_bytes(4, "little")
-    error_type = ValueError if suffix == ".docx" else DocumentParseError
-    with pytest.raises(error_type):
+    with pytest.raises(DocumentParseError, match=f"Could not read {suffix[1:].upper()} document"):
         format_content(bytes(offset), suffix, ".md")
 
     with pytest.raises(DocumentParseError):
@@ -1322,6 +1333,30 @@ def test_docx_and_pdf_outputs_keep_hostile_markup_literal():
     assert '<script>alert(1)</script> & "quoted" \'apostrophe\' café' in extracted
 
 
+def test_docx_without_optional_numbering_preserves_body_text():
+    from docx import Document as WordDocument
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    document = WordDocument()
+    document.add_paragraph("Budget notes")
+    numbering = next(rel for rel in document.part.rels.values() if rel.reltype == RT.NUMBERING)
+    document.part.drop_rel(numbering.rId)
+    source = BytesIO()
+    document.save(source)
+
+    assert format_content(source.getvalue(), "docx", "md") == "Budget notes\n"
+
+
+def test_docx_without_required_package_metadata_reports_parse_error():
+    source = BytesIO()
+    with ZipFile(source, "w") as archive:
+        archive.writestr("word/document.xml", "<document/>")
+
+    with pytest.raises(DocumentParseError, match="Could not read DOCX document") as error:
+        format_content(source.getvalue(), "docx", "md")
+    assert isinstance(error.value.__cause__, KeyError)
+
+
 def test_docx_numbering_preserves_order_bullets_and_restarts():
     from zipfile import ZipFile
 
@@ -1369,6 +1404,7 @@ def test_docx_numbering_preserves_order_bullets_and_restarts():
     assert markdown == (
         "1. First\n2. Second\n\n- Bullet\n\n1. Restarted\n\n4. Started at four\n"
     )
+    assert format_content(data, ".docx", ".md", remove_hidden_characters=True) == markdown
     html = format_content(data, ".docx", ".html")
     assert "<ol>\n<li>First</li>\n<li>Second</li>\n</ol>" in html
     assert "<ul>\n<li>Bullet</li>\n</ul>" in html
@@ -1466,6 +1502,12 @@ def test_custom_template_rejects_unsafe_css_values(tmp_path: Path):
 
     with pytest.raises(InvalidOptionError, match="six-digit hexadecimal"):
         format_file(source, tmp_path / "output.html", color_scheme=unsafe_colors)
+
+
+@pytest.mark.parametrize("suffix", [".pdf", "docx"])
+def test_text_renderer_rejects_binary_outputs_with_typed_guidance(suffix: str):
+    with pytest.raises(UnsupportedFormatError, match="format_content.*format_file"):
+        api_format_fix.render_document(parse_markdown("Body"), suffix)
 
 
 def test_unsupported_output_fails_explicitly(tmp_path: Path):

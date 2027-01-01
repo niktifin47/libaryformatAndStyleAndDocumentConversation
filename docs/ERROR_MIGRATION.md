@@ -34,6 +34,12 @@ except ApiFormatFixError as exc:
 A library-error handler is not a catch-all. Keep separate handling for
 filesystem `OSError` failures and invalid input argument types (`TypeError`).
 
+`render_document` is text-only. Requesting DOCX or PDF raises
+`UnsupportedFormatError`; use `format_content` for bytes or `format_file`
+for a destination path. DOCX input does not require a numbering part.
+Missing required package entries raise `DocumentParseError` instead of a
+raw `KeyError`.
+
 ## npm (`@niktifin42/api-format-fix`)
 
 The `v0.2.0` public API already exports `ApiFormatFixError`,

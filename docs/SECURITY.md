@@ -54,13 +54,12 @@ Earlier Android revisions accepted a document or numbering part containing
 also cover empty XML, mismatched tags, and multiple roots.
 
 For the tested ZIPs, an inconsistent per-disk entry count was accepted by
-Python 3.14.7 but rejected by npm and Android. A central-directory offset
-incremented by one byte produced a bare `ValueError` for Python DOCX, a
-`DocumentParseError` for Python ODT, and a parse error in npm. Android now
-rejects the tested inconsistent offset, entry sizes, CRC, method, and local
-header metadata. All three rejected the tested damaged directory signature.
-These are observations, not a general validation guarantee; investigate
-Python error normalization separately.
+Python 3.14.7 but rejected by npm and Android. All three reject the tested
+damaged directory signature and the central-directory offset incremented
+by one byte. Python now reports `DocumentParseError` for that offset in
+both DOCX and ODT. Android also rejects the tested inconsistent entry
+sizes, CRC, method, and local header metadata. These observations are not
+a general validation guarantee.
 
 For the RTF input `{\rtf1\ansi\ansicpg1252 \'e9 {\ansicpg1251 \'cf} \'e9}`,
 Python with striprtf 0.0.35 produced `é П й`, while npm on Node 26.13.1

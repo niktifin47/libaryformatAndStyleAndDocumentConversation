@@ -5,7 +5,7 @@ from pathlib import Path
 
 PACKAGE_ID = "niktifin47.APIFormatFix"
 MANIFEST_VERSION = "1.10.0"
-REPOSITORY_URL = "https://github.com/niktifin47/API-format-fix-final"
+REPOSITORY_URL = "https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation"
 
 
 def create_manifests(version: str, asset: Path, release_url: str, output_dir: Path) -> Path:

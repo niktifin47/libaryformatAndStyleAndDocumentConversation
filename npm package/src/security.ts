@@ -62,7 +62,7 @@ export function removeSuspiciousCharacters(document: Document): Document {
         if (isUnusualSpace(codePoint)) cleaned += " ";
         else if (!isSuspicious(codePoint, character)) cleaned += character;
       }
-      return { kind: block.kind, text: cleaned };
+      return { ...block, text: cleaned };
     }),
   );
 }

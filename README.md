@@ -197,7 +197,18 @@ but do not preserve source layout. RTF honors supported ANSI code pages, falls
 back to Windows-1252 for unknown declarations, and tolerates malformed legacy
 byte sequences.
 
-DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, table layout, images, embedded content, or advanced formatting. DOCX table cell text is extracted in row order as separate paragraphs. Embedded images and their alt text are omitted. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops. Android PDF output wraps long tokens at character boundaries to keep glyphs inside page margins, preserving explicit newline boundaries and indentation text.
+DOCX and PDF conversion rebuilds text rather than preserving page layout,
+table layout, images, embedded content, or advanced formatting. DOCX table
+cells become separate paragraphs in row order. Embedded images, their alt
+text, and text-box contents are omitted; surrounding body text is retained.
+
+DOCX numbering definitions distinguish ordered from bulleted lists. Separate
+ordered lists retain their start numbers in HTML, DOCX, PDF, and Markdown
+even when hidden-character cleanup is enabled. Nested list levels are flattened.
+DOCX readers preserve run tabs and convert text-wrapping and carriage-return
+breaks to newlines. They omit page-break markers and deleted revision text,
+and ignore tab stops. Android PDF output preserves these explicit line breaks
+and wraps long tokens at character boundaries to keep glyphs inside the margins.
 
 PDF input rejects encrypted PDFs with a contextual error. A scanned PDF without a text layer produces empty text; OCR is not included. Python-generated PDF list bullets extract as visible bullet characters, not control characters.
 

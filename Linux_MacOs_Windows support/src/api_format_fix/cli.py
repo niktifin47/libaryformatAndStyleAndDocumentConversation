@@ -14,6 +14,7 @@ from .renderer import (
     SUPPORTED_INPUT_FORMATS,
     SUPPORTED_OUTPUT_FORMATS,
     _normalize_suffix,
+    _read_input_bytes,
     format_content,
     format_file,
     get_format_capabilities,
@@ -243,14 +244,15 @@ def main() -> None:
             preset, colors = load_style(args.config)
         if args.output_dir is not None:
             jobs = _batch_jobs(args.paths, Path(args.output_dir), output_suffix)
+        interactive = sys.stdin is not None and sys.stdin.isatty()
         for source, destination in jobs:
             remove_hidden = args.remove_hidden_characters
             in_memory = source is None or source == "-" or destination == "-"
-            if not in_memory and not remove_hidden:
+            if interactive and not in_memory and not remove_hidden:
                 findings = inspect_file(
                     source, resource_limits=resource_limits, input_format=input_override
                 )
-                if findings and sys.stdin.isatty():
+                if findings:
                     answer = input(
                         f"Found {len(findings)} suspicious invisible/control character(s). "
                         "Remove them before formatting? [y/N] "
@@ -265,11 +267,11 @@ def main() -> None:
             }
             if in_memory:
                 max_bytes = resource_limits.max_input_bytes
-                size = -1 if max_bytes is None or max_bytes >= sys.maxsize else max_bytes + 1
                 if source is None:
                     data, input_suffix = PREVIEW, ".md"
                 elif source == "-":
-                    data, input_suffix = sys.stdin.buffer.read(size), input_override
+                    data = _read_input_bytes(sys.stdin.buffer, max_bytes)
+                    input_suffix = input_override
                 else:
                     input_suffix = input_override or _normalize_suffix(Path(source).suffix)
                     if input_suffix not in SUPPORTED_INPUT_FORMATS:
@@ -277,7 +279,7 @@ def main() -> None:
                             f"Unsupported input format {input_suffix or '(no extension)'!r}."
                         )
                     with Path(source).open("rb") as stream:
-                        data = stream.read(size)
+                        data = _read_input_bytes(stream, max_bytes)
                 rendered = format_content(data, input_suffix, output_suffix, **options)
                 payload = rendered.encode("utf-8") if isinstance(rendered, str) else rendered
                 if destination == "-":
