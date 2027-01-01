@@ -5,6 +5,7 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
 import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -16,6 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.SocketException
@@ -32,6 +34,18 @@ import java.util.zip.CRC32
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ApiFormatFixTest {
+    private class PositionCollectingStripper : PDFTextStripper() {
+        val positions = mutableListOf<TextPosition>()
+
+        @Throws(IOException::class)
+        override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+            if (textPositions != null) {
+                positions.addAll(textPositions)
+            }
+            super.writeString(text, textPositions)
+        }
+    }
+
     @Test
     fun formatCapabilitiesDescribeAndroidInputAndOutputFormats() {
         val capabilities = ApiFormatFix.getFormatCapabilities()
@@ -51,6 +65,45 @@ class ApiFormatFixTest {
         assertThrows(UnsupportedOperationException::class.java) {
             (capabilities as MutableMap)[".custom"] =
                 FormatCapability(".custom", canRead = true, canWrite = true)
+        }
+    }
+
+    @Test
+    fun pdfLayoutWrapsLongTokensAndKeepsGlyphsWithinMargins() {
+        val context = RuntimeEnvironment.getApplication()
+        val longPlain = "A".repeat(220)
+        val longBold = "**${"B".repeat(220)}**"
+        val manyRows = (1..120).joinToString("\n") { "Row $it ${"x".repeat(40)}" }
+        val source = listOf(
+            "# Layout",
+            "",
+            longPlain,
+            longBold,
+            "Line before newline",
+            "    indented follow-up",
+            manyRows,
+        ).joinToString("\n")
+
+        val pdf = ApiFormatFix.formatContent(context, source, "md", "pdf")
+
+        PDDocument.load(ByteArrayInputStream(pdf)).use { document ->
+            val stripper = PositionCollectingStripper()
+            val extracted = stripper.getText(document)
+            val flattened = extracted.replace("\n", "")
+            val rightMargin = document.getPage(0).mediaBox.width - 54f + 0.5f
+
+            assertTrue(document.numberOfPages > 1)
+            assertTrue(flattened.count { it == 'A' } >= 220)
+            assertTrue(flattened.count { it == 'B' } >= 220)
+            assertTrue(extracted.contains("Line before newline"))
+            assertTrue(extracted.contains("indented"))
+
+            for (position in stripper.positions) {
+                if (!position.unicode.isNullOrBlank()) {
+                    assertTrue(position.xDirAdj >= 52f)
+                    assertTrue(position.xDirAdj + position.widthDirAdj <= rightMargin)
+                }
+            }
         }
     }
 
@@ -180,6 +233,80 @@ class ApiFormatFixTest {
                 assertEquals("Cleanup must preserve $format list starts and groups", expected, actual)
             }
         }
+    }
+
+    @Test
+    fun docxNumberingFallbacksAndOverridesPreserveListMeaning() {
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val document = """<w:document xmlns:w="$namespace"><w:body>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="-1"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Default start</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Inherited format</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr><w:r><w:t>Overridden bullet</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Override without base</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="ListNumber"/></w:pPr><w:r><w:t>Style fallback</w:t></w:r></w:p>
+        </w:body></w:document>"""
+        val numbering = """<w:numbering xmlns:w="$namespace">
+            <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="-1"><w:start w:val="-3"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+            <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+            <w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>
+            <w:num w:numId="3"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:lvl><w:numFmt w:val="bullet"/></w:lvl></w:lvlOverride></w:num>
+            <w:num w:numId="4"><w:lvlOverride w:ilvl="0"><w:lvl><w:start w:val="3"/><w:numFmt w:val="decimal"/></w:lvl></w:lvlOverride></w:num>
+        </w:numbering>"""
+        val source = docxWithDocumentXml(document, numbering)
+
+        assertEquals(
+            "1. Default start\n\n5. Inherited format\n\n- Overridden bullet\n\n3. Override without base\n\n1. Style fallback\n",
+            ApiFormatFix.formatContent(
+                RuntimeEnvironment.getApplication(), source, "docx", "md",
+            ).toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
+    fun docxUnqualifiedNumberingAttributesAndInvalidStartsUseDefaults() {
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val document = """<w:document xmlns:w="$namespace"><w:body>
+            <w:p><w:pPr><w:pStyle val="Heading2"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl val="bad"/><w:numId val="1"/></w:numPr></w:pPr><w:r><w:t>Default</w:t><w:br type="textWrapping"/><w:t>Line</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl val="0"/><w:numId val="2"/></w:numPr></w:pPr><w:r><w:t>Bad override start</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId val="3"/></w:numPr></w:pPr><w:r><w:t>Override format</w:t></w:r></w:p>
+        </w:body></w:document>"""
+        val numbering = """<w:numbering xmlns:w="$namespace">
+            <w:abstractNum abstractNumId="0"><w:lvl ilvl="bad"><w:start val="bad"/><w:numFmt val="decimal"/></w:lvl></w:abstractNum>
+            <w:num numId="1"><w:abstractNumId val="0"/></w:num>
+            <w:num numId="2"><w:abstractNumId val="0"/><w:lvlOverride ilvl="bad"><w:startOverride val="0"/></w:lvlOverride></w:num>
+            <w:num numId="3"><w:abstractNumId val="0"/><w:lvlOverride ilvl="0"><w:lvl ilvl="0"><w:start val="2"/><w:numFmt val="bullet"/></w:lvl></w:lvlOverride></w:num>
+        </w:numbering>"""
+
+        assertEquals(
+            "## Heading\n\n1. Default\nLine\n\n1. Bad override start\n\n- Override format\n",
+            ApiFormatFix.formatContent(
+                RuntimeEnvironment.getApplication(), docxWithDocumentXml(document, numbering), "docx", "md",
+            ).toString(Charsets.UTF_8),
+        )
+    }
+
+    @Test
+    fun docxMissingNumberingAttributesFallBackWithoutLosingText() {
+        val namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        val document = """<w:document xmlns:w="$namespace"><w:body>
+            <w:p><w:pPr><w:pStyle/></w:pPr><w:r><w:t>Plain</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl/><w:numId/></w:numPr></w:pPr><w:r><w:t>Unresolved list</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Default override</w:t></w:r></w:p>
+        </w:body></w:document>"""
+        val numbering = """<w:numbering xmlns:w="$namespace">
+            <w:abstractNum><w:lvl><w:start/><w:numFmt/></w:lvl></w:abstractNum>
+            <w:num><w:abstractNumId/></w:num>
+            <w:abstractNum w:abstractNumId="0"><w:lvl><w:start w:val="7"/><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
+            <w:num w:numId="4"><w:abstractNumId w:val="0"/><w:lvlOverride><w:startOverride/><w:lvl><w:start/><w:numFmt/></w:lvl></w:lvlOverride></w:num>
+        </w:numbering>"""
+
+        assertEquals(
+            "Plain\n\n- Unresolved list\n\n1. Default override\n",
+            ApiFormatFix.formatContent(
+                RuntimeEnvironment.getApplication(), docxWithDocumentXml(document, numbering), "docx", "md",
+            ).toString(Charsets.UTF_8),
+        )
     }
 
     @Test
@@ -313,6 +440,44 @@ class ApiFormatFixTest {
         assertTrue("First item" in extracted)
         assertTrue("Summary" in markdown)
         assertTrue("First item" in markdown)
+    }
+
+    @Test
+    fun pdfFileConversionLifecycleSupportsSuccessFailureThenSuccess() {
+        val context = RuntimeEnvironment.getApplication()
+        val tempDirectory = Files.createTempDirectory("pdf-lifecycle-")
+        val renderedPdf = tempDirectory.resolve("rendered.pdf")
+        val malformedPdf = tempDirectory.resolve("malformed.pdf")
+        val roundTripMarkdown = tempDirectory.resolve("roundtrip.md")
+        try {
+            val source = "# Lifecycle check\n\n- First render\n- Second render".toByteArray(Charsets.UTF_8)
+            ApiFormatFix.formatContent(context, source, "md", "pdf")
+            val renderedBytes = ApiFormatFix.formatContent(context, source, "md", "pdf")
+            Files.write(renderedPdf, renderedBytes)
+            assertTrue(String(renderedBytes, 0, 4) == "%PDF")
+            PDDocument.load(renderedPdf.toFile()).use { parsed ->
+                assertTrue(parsed.numberOfPages >= 1)
+            }
+            assertTrue(Files.deleteIfExists(renderedPdf))
+
+            Files.write(malformedPdf, "%PDF-1.7\nbroken".toByteArray(Charsets.UTF_8))
+            assertThrows(DocumentParseException::class.java) {
+                ApiFormatFix.formatContent(context, Files.readAllBytes(malformedPdf), "pdf", "md")
+            }
+            assertTrue(Files.deleteIfExists(malformedPdf))
+            val roundTripText = ApiFormatFix.formatContent(context, renderedBytes, "pdf", "md")
+                .toString(Charsets.UTF_8)
+            Files.write(roundTripMarkdown, roundTripText.toByteArray(Charsets.UTF_8))
+            val persistedRoundTrip = Files.readAllBytes(roundTripMarkdown).toString(Charsets.UTF_8)
+            assertTrue("Lifecycle check" in roundTripText)
+            assertTrue("First render" in roundTripText)
+            assertTrue("First render" in persistedRoundTrip)
+            assertTrue(Files.deleteIfExists(roundTripMarkdown))
+        } finally {
+            Files.deleteIfExists(renderedPdf)
+            Files.deleteIfExists(malformedPdf)
+            Files.deleteIfExists(roundTripMarkdown)
+        }
     }
 
     @Test
@@ -937,7 +1102,7 @@ class ApiFormatFixTest {
         }
 
     @Test
-    fun malformedDocumentsHaveFormatDiagnostics() {
+    fun malformedDocumentsHaveFormatDiagnosticsAndPreserveCauses() {
         val context = RuntimeEnvironment.getApplication()
         val docxError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(
@@ -948,19 +1113,25 @@ class ApiFormatFixTest {
             )
         }
         assertTrue(docxError.message!!.contains("Could not read DOCX document"))
-        assertThrows(DocumentParseException::class.java) {
+        assertTrue(docxError.cause is org.xmlpull.v1.XmlPullParserException)
+
+        val invalidZipError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(context, "not a zip".toByteArray(), "docx", "md")
         }
+        assertTrue(invalidZipError.message!!.contains("Could not read DOCX document"))
+        assertTrue(invalidZipError.cause is IOException)
 
         val pdfError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(context, "not a PDF".toByteArray(), "pdf", "md")
         }
         assertTrue(pdfError.message!!.contains("Could not read PDF document"))
+        assertTrue(pdfError.cause is IOException)
 
         val truncatedPdfError = assertThrows(DocumentParseException::class.java) {
             ApiFormatFix.formatContent(context, "%PDF-1.7\n".toByteArray(), "pdf", "md")
         }
         assertTrue(truncatedPdfError.message!!.contains("Could not read PDF document"))
+        assertTrue(truncatedPdfError.cause is IOException)
     }
 
     @Test

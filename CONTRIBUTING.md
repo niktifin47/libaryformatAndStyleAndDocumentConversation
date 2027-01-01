@@ -6,7 +6,7 @@
 4. In `Linux_MacOs_Windows support`, run `python -m ruff check .`, `python -m pytest`, and `python -m build`.
 5. In `mobile development support`, run `.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Windows or `bash ./gradlew :android:testDebugUnitTest :android:assembleDebug :android:lintDebug` on Linux/macOS.
 6. When changing the TypeScript package, run `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run test:packed` in `npm package`.
-7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. The always-run summary passes only when affected platform jobs succeed and unaffected platform jobs are skipped; unexpected statuses fail the summary. Changes to shared CI configuration run all checks. CodeQL runs affected languages on changes and all languages weekly. For PRs without platform changes, Python CodeQL still runs to supply the separately required GitHub code-scanning check.
+7. Open a pull request against `main`. CI runs the affected platforms' checks and reports skipped platforms in the stable `CI` summary. The always-run summary passes only when affected platform jobs succeed and unaffected platform jobs are skipped; unexpected statuses fail the summary. Changes to shared CI configuration run all checks. CodeQL runs all configured languages on pull requests and weekly, and affected languages on other changes. Full PR analysis lets code scanning compare all configurations with `main`.
 
 ## Test fixtures
 
@@ -360,6 +360,19 @@ existing evidence or a proposed extension.
 | 9 | `renderPdf` line 1501 and `documentXml` line 1309: 2 | Ordered-list starts/fallbacks must remain consistent across outputs. Reuse the existing DOCX numbering case with cleanup on/off and separate numbering groups (W02). |
 | 10 | `strongSpans` line 1573: 1 | Newlines within bold spans must retain text order and emphasis boundaries. Add a multiline strong-span rendering case (U05/W06). |
 
+### U03 parser error assertion guidance
+
+For reader-failure tests, assert the public exception category and the
+document-specific diagnostic prefix, then assert a preserved cause only when
+the parser boundary has one. Exercise malformed ZIP/XML/PDF input without
+checking private payload text, and verify that a thrown error prevents partial
+success. Seed a concrete parser failure in the test: a malformed DOCX XML part,
+an invalid ZIP container, or truncated PDF bytes must make the assertion fail
+if the public diagnostic or cause-preserving handling is removed. Keep malformed
+document fixtures synthetic and add shared cases to
+`test-fixtures/cross-platform-contract.json` when Python, npm, and Android should
+retain the same exception category.
+
 Kotlin-generated default-argument/data-class methods and null-check/elvis
 branches remain in the report. A missed fallback such as `orderedNumberIds[index]
 ?: 2` may be unreachable under current parser invariants; do not manufacture
@@ -373,7 +386,7 @@ errors or skips. Aggregate coverage was 1041/1162 lines and 712/912 branches;
 `ApiFormatFix.kt` contributed 981/1102 lines and 644/844 branches, while color
 remained 60/60 lines and 68/68 branches. Branch coverage increased, but the line
 percentage decreased as production code changed; neither exclusions nor lower
-gates were used. U08 targets have not been met or adopted.
+gates were used. At that point U08 targets had not been met or adopted.
 
 Assembly, lint, the existing coverage gate and a nonempty Dokka Javadoc JAR
 (67 HTML entries including public API pages) passed. Lint reported seven
@@ -420,6 +433,260 @@ Objective W contract verification extends that evidence:
   built release AAR and exercises options, errors, capabilities, and conversions.
   This is not evidence of Maven Central publication or POM/signature validity.
 
+### U06 OKLCH assertion evidence
+
+On Windows, at main `61b731cdf8567196e4d7a5298e90ff5740776833` plus the U06
+tests, JDK 17.0.12, SDK 35 and Gradle 9.9.4, the baseline and updated Android
+coverage reports both measured 1197/1291 lines, 772/964 branches and 68/68
+`OklchColor` branches. Android unit tests increased from 87 to 90, with no
+failures, errors or skips; assembly, lint and the existing coverage gate passed.
+Run the Android test, assembly, lint and coverage commands in the coverage
+section below to reproduce these results. No device run was performed.
+
+The shared vectors establish the expected teal and gamut-mapped red. Additional
+assertions check equivalent wrapped hues, multiple out-of-gamut chromas, and
+harmonization of all four chromatic palette roles without changing the source
+or its exported snapshot. Alpha endpoints are not applicable: the API has no
+alpha component. As a controlled assertion check, replacing background
+harmonization with `background = background` passed the seven existing
+`OklchColorTest` cases but failed the new all-role assertion; restoring the
+production code passed all ten. For U07, include this mutation as a candidate
+alongside the separately scoped parsing-limit, escaping and error mutations.
+
+### U07 controlled mutation pilot
+
+At main `fee11a9a1896375abb430b056b959696f7c38017` on Windows with JDK
+17.0.12, SDK 35 and Gradle 9.9.4, four independently applied, non-equivalent
+mutations each failed their targeted test: one test run, one failure, no skips
+per mutation. They were restored after each run; no production changes or
+coverage exclusions are part of the pilot. The four targeted mutations are not
+a mutation score for the whole project. No equivalent or unreachable mutations
+were selected.
+
+| Production change applied alone | Failing test method |
+| --- | --- |
+| In `checkInputSize`, replace `size > maximum` with `size >= maximum`. | `ApiFormatFixTest.byteAndCodePointLimitsHandleUnicodeAndEmptyInput` |
+| In `inlineHtml`, replace `.replace("<", "&lt;")` with `.replace("<", "<")`. | `HtmlSnapshotTest.hostileTextRemainsTextInEveryHtmlBlock` |
+| In `formatContentWithStyle`, replace the unsupported-input `UnsupportedFormatException` with `InvalidOptionException`. | `CrossPlatformContractTest.unsupportedFormatsAndInvalidOptionsUseTypedCompatibleExceptions` |
+| In `OklchPalette.harmonize`, replace `background.harmonize(referenceHue, strength)` with `background`. | `OklchColorTest.harmonizingEveryChromaticRolePreservesTheSourcePaletteAndSnapshot` |
+
+To reproduce, use a separate clean checkout at the stated revision. From
+`mobile development support`, run each listed test before and after applying
+only its corresponding change, replacing `CLASS` and `METHOD` below. The
+unmodified test must pass and the mutated test must fail for the specified
+assertion, not a compilation or environment error. Restore the original code
+and confirm the checkout is clean before applying the next mutation.
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest --tests "com.niktifin47.apiformatfix.CLASS.METHOD" --no-daemon --console=plain
+```
+
+The limit mutation failed at the exact accepted input-byte boundary; the HTML
+mutation failed the escaped-body comparison; the error mutation failed the
+exception-type assertion; and the palette mutation failed the all-role
+comparison. The four mutated Gradle runs took 16, 13, 14 and 13 seconds,
+respectively, in that order. After restoration, the complete Android unit suite
+passed 90 tests with no failures, errors or skips; assembly, lint and the
+existing coverage gate also passed. The report measured 1197/1291 lines,
+772/964 branches and 68/68 color branches. No device run was performed. This is
+a small manual pilot, not a new CI gate.
+
+### U08 Android coverage gate
+
+On Windows, clean main `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e` passed
+91 Android unit tests with no failures or skips and measured 1197/1291 lines,
+772/964 branches and 68/68 color branches. With the U08 tests, 94 passed with
+no failures or skips; coverage measured 1214/1291 lines, 828/964 branches and
+68/68 color branches. JDK 17.0.12, SDK 35 revision 2, Build Tools 35.0.0,
+Gradle 9.9.4 and JaCoCo 0.8.12 were used. Assembly, lint and the coverage
+gate passed. These are JVM/Robolectric results, not device results.
+
+The Android gate now requires the exact fresh-main line ratio of 1197/1291
+(above 90%), at least 85% aggregate branches, and 100% color branches.
+Comparisons use unrounded counts; missing, zero, invalid or ambiguous counters
+fail. No production coverage exclusions were added. DOCX tests assert list
+starts, inherited and overridden formats, unqualified attributes, and missing
+or invalid numbering values. Replacing the parsed start override with `1`
+caused the inherited-format assertion to fail; restoring it passed the suite.
+The new gate-boundary tests also fail against the former lower thresholds.
+
+### U09 seeded regression evidence
+
+On Windows, clean main `1a317fd4d5333c340689c9cac14bd305bbe98ffd` passed
+90 Android unit tests with no failures or skips. With the U09 test added,
+91 passed with no failures or skips; assembly, lint and the existing coverage
+gate passed. Both reports measured 1197/1291 lines and 772/964 branches.
+The runs used JDK 17.0.12, Android SDK 35 revision 2, Build Tools 35.0.0,
+Gradle 9.9.4 and JaCoCo 0.8.12; they are Robolectric, not device, evidence.
+
+The file-conversion regression generates eight inputs using Java `Random`
+seed `36309`. It checks exact and one-byte-over input limits in original,
+seeded-shuffled, reverse-shuffled and repeated-shuffled order. Every case uses
+its own temporary directory and checks output contents, failure type and
+cleanup. Two forced runs passed with identical per-case outcomes. Changing the
+input-limit comparison from `>` to `>=` made the test fail on an exact-limit
+case; restoring it passed. No flake was observed in these runs.
+
+To reproduce a failure, retain the seed and case label from its assertion and,
+from `mobile development support`, run this twice with JDK 17 and
+`ANDROID_HOME` set to the SDK:
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest --rerun --tests 'com.niktifin47.apiformatfix.AtomicFileConversionTest.seededConversionsRemainIndependentAcrossRepeatedOrders' --no-daemon --console=plain
+```
+
+The test does not prove independence from every possible ordering or platform.
+
+### U10 coverage and behavior audit
+
+On 2026-12-29, three clean revisions were measured on the same Windows host
+using Oracle JDK 17.0.12, Android SDK 35 revision 2, Build Tools 35.0.0,
+AGP 9.5.3 and JaCoCo 0.8.12. The U01 revision used its pinned Gradle 9.9.3;
+the later revisions used 9.9.4. Each fresh worktree ran the test, assembly,
+lint and coverage-report tasks shown below; all passed their own revision's
+coverage gate. These are JVM/Robolectric results, not device evidence.
+
+| Revision | Android tests (failures/errors/skips) | Lines | Branches | Color branches | Wall seconds |
+| --- | --- | --- | --- | --- | --- |
+| U01 `42cfc87080fbf58412b4573faee9de0582b88a27` | 47 (0/0/0) | 1022/1137 | 679/882 | 68/68 | 40.980 |
+| Before U08 `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e` | 91 (0/0/0) | 1197/1291 | 772/964 | 68/68 | 49.984 |
+| After U08 `53fd3039a82b4f342adc966c74f4bcce37ac5439` | 94 (0/0/0) | 1214/1291 | 828/964 | 68/68 | 43.350 |
+
+These are single observations on a shared host with shared Gradle caches, not
+performance claims. U01 and the later revisions have different production code,
+coverage denominators and Gradle versions; their percentage difference cannot
+be attributed solely to tests. The two later revisions have identical Android
+production sources and instrumentation configuration, but different gate
+thresholds. Their 17 additional covered
+lines and 56 additional covered branches include the U08 DOCX tests in
+[#455](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/455);
+the intervening X08 test move is described below.
+
+An independent repeat using the clean and forced-warm U01 procedure above
+measured the U01 revision at 23.571 and 28.282 seconds and the after-U08
+revision at 22.994 and 20.973 seconds, respectively. Both runs at each revision
+had identical test totals and coverage counters. These measurements disabled
+the build cache but retained dependency caches and used single-use daemons;
+they are not comparable to the test, assembly and lint timings in the table.
+
+The confirmed defect in this work was Android PDF long-token overflow beyond
+the page margins, fixed and covered by glyph-coordinate assertions in
+[#438](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/438).
+Other focused evidence includes parser error assertions
+([#436](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/436)),
+Markdown transitions
+([#437](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/437)),
+and seeded order and input-limit checks
+([#451](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/451)).
+The controlled mutations in
+[#453](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/453)
+and the U08 numbering mutation above demonstrate assertion sensitivity; they
+are seeded regressions, not additional discovered production defects.
+The [first Android batch](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/389)
+also fixed overflowing DOCX heading errors, loss of numbering during cleanup,
+and invalid XML output; [color invariants](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/pull/441)
+received additional focused assertions.
+
+Reviewing the Android build configuration and test changes from U01 through
+U08 found no added production coverage exclusions or test-disable annotations.
+All three measured suites reported zero failures, errors and skips. This
+comparison does not establish that every behavior or device is covered.
+
+To reproduce each revision from a clean worktree, set JDK 17 and `ANDROID_HOME`,
+then run from `mobile development support`:
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:lintDebug :android:createDebugUnitTestCoverageReport --no-daemon --console=plain
+python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml
+```
+
+### X08 plain-JVM test pilot
+
+On Windows, starting at clean main `c1a6c542b66c9efcd6b86c5757bebab6c18d3b7e`,
+two Markdown parsing tests were moved unchanged from the Robolectric-backed
+`MarkdownEscapingTest` to `MarkdownParsingJvmTest`, which uses the standard
+JUnit runner and no Android context. The DOCX escaping test still needs
+Robolectric. No production code, test assertions, or coverage exclusions were
+changed. The existing U09 seeded file-conversion test remains in the full suite.
+
+Before and after the move, all 91 Android unit tests passed with no failures,
+errors, or skips; the test inventory matched after accounting for the two moved
+class names. Both coverage reports measured 1197/1291 lines, 772/964 branches,
+and 68/68 color branches. Assembly, lint, and the existing coverage gate passed.
+This is JVM/Robolectric evidence, not a device run.
+
+A temporary mutation removing `+` as a Markdown list marker made the moved
+delimiter test fail on `+ Plus item`; restoring the parser passed the full
+suite. The warm forced test/report runs took 23.872 seconds before and 16.773
+seconds after, using JDK 17.0.12, Gradle 9.9.4, SDK 35 revision 2, Build Tools
+35.0.0, and JaCoCo 0.8.12. These are single observations on a shared host with
+other work running, not evidence of a repeatable speedup or a budget.
+
+From `mobile development support`, use JDK 17 and set `ANDROID_HOME` to the SDK:
+
+```powershell
+.\gradlew.bat :android:testDebugUnitTest --rerun :android:createDebugUnitTestCoverageReport --rerun --no-daemon --no-build-cache --console=plain
+python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml
+```
+
+The pilot was authorized independently of X07; performance and flake budgets
+remain unagreed and require their own representative measurements and decision.
+
+### X09 local configuration-cache pilot
+
+For repeated local Android checks, the existing Gradle build cache can be
+combined with the opt-in configuration cache. From `mobile development support`,
+using JDK 17 and the installed SDK, run:
+
+```powershell
+$log = Join-Path $env:TEMP ("api-format-fix-android-" + [guid]::NewGuid() + ".log")
+.\gradlew.bat :android:testDebugUnitTest :android:assembleDebug :android:assembleRelease :android:lintDebug :android:createDebugUnitTestCoverageReport --no-daemon --build-cache --configuration-cache --continue --console=plain 2>&1 | Tee-Object -FilePath $log
+if ($LASTEXITCODE -ne 0) { throw "Gradle failed; see $log" }
+python ..\scripts\check_coverage.py android android\build\reports\coverage\test\debug\report.xml 2>&1 | Tee-Object -FilePath $log -Append
+if ($LASTEXITCODE -ne 0) { throw "Coverage verification failed; see $log" }
+```
+
+The first invocation stores the configuration; reuse requires the same task
+request and valid configuration inputs. Up-to-date or cached test results are
+not a fresh test execution. To force both, place `--rerun` immediately after
+`:android:testDebugUnitTest` and after `:android:createDebugUnitTestCoverageReport`.
+The unique log preserves Gradle and coverage-verifier diagnostics on failure.
+This is an opt-in local strategy; it does not change CI or claim a CI speedup.
+
+On Windows at clean main `53fd3039a82b4f342adc966c74f4bcce37ac5439`, using JDK
+17.0.12, SDK 35 revision 2, Build Tools 35.0.0, Gradle 9.9.4 and JaCoCo 0.8.12,
+three warm no-change runs without configuration caching took 8.229, 8.209 and
+7.720 seconds; three with an existing configuration entry took 6.170, 6.426 and
+5.597 seconds. The medians differ by 2.039 seconds. These were up-to-date
+checks, not full test runtimes, on a shared host without an exclusive
+reservation; the small sample is not a performance budget. Creating the first
+configuration entry took 8.792 seconds.
+
+With module outputs cleaned but the Gradle build cache retained, one run took
+11.001 seconds without configuration caching and 8.284 seconds with an
+existing configuration entry; both restored tests from the build cache. A
+temporary whitespace-only edit to `test-fixtures/oklch.json` reran the tests
+and regenerated the coverage report with configuration-cache reuse. Clean and
+changed-fixture runs retained the same 94 test-case names, with no failures,
+errors or skips, and 1214/1291 lines, 828/964 branches and 68/68 color branches.
+The fixture edit was restored. Neither production exclusions nor CI failure
+logging changed.
+
+### X04 PDF initialization and resource lifecycle evidence
+
+Issue #376 adds `pdfFileConversionLifecycleSupportsSuccessFailureThenSuccess` to
+the Robolectric Android suite. The test uses `RuntimeEnvironment.getApplication()`
+for the full conversion lifecycle and verifies:
+
+- first and repeated Markdown-to-PDF file conversions both succeed;
+- a malformed PDF conversion fails with `DocumentParseException` between those
+  successful conversions;
+- generated files can be read again, and the malformed input and outputs can be
+  deleted; these checks establish file accessibility, not PDFBox resource closure.
+
+The assertions stay on public outcomes only (success/failure, round-tripped
+content, and file accessibility), not private PDFBox internals.
+
 ## Android emulator tests
 
 The Android library also has instrumented tests for the shared OKLCH vectors and
@@ -436,6 +703,28 @@ If more than one device is connected, set `ANDROID_SERIAL` to the intended
 device. These tests run separately from the Robolectric unit tests and are not
 currently run by CI. Reports are written under
 `android/build/reports/androidTests/connected/`.
+
+### X03 API compatibility conversion check
+
+Issue #375 tracks running the same high-risk conversion checks on API 23 and a
+current supported image. Use
+`ConversionCompatibilityInstrumentedTest` in
+[mobile development support/android/src/androidTest/kotlin/com/niktifin47/apiformatfix/ConversionCompatibilityInstrumentedTest.kt](mobile%20development%20support/android/src/androidTest/kotlin/com/niktifin47/apiformatfix/ConversionCompatibilityInstrumentedTest.kt).
+It exercises asset initialization, UTF-8 round trips, renderer differences
+(HTML, DOCX and PDF), and file I/O replacement.
+
+Run the same class once per target image and keep each run's output separate:
+
+```powershell
+set ANDROID_SERIAL=<api23-device-id>
+.\gradlew.bat :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.niktifin47.apiformatfix.ConversionCompatibilityInstrumentedTest --no-daemon --console=plain
+
+set ANDROID_SERIAL=<current-device-id>
+.\gradlew.bat :android:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.niktifin47.apiformatfix.ConversionCompatibilityInstrumentedTest --no-daemon --console=plain
+```
+
+Record device model, API level, ABI, pass/fail/skip counts, and report
+locations. Keep these records distinct from Robolectric/JVM test evidence.
 
 ### Emulator CI evaluation (2026-12-06)
 
@@ -503,6 +792,21 @@ flake rates or cover cold-start failures across fresh devices. Keep emulator
 CI deferred; a proposal still needs repeated runs on a pinned hosted runner,
 failure artifacts, and an agreed runtime budget.
 
+### X10 bounded emulator lane decision (2026-12-31)
+
+Issue #379 requires either adding a separately scoped emulator lane or recording
+a reasoned deferral after #312 evidence and explicit owner approval. The #312
+evidence confirms local repeatability on one host, but it does not provide
+hosted-runner flake-rate data or cold-start failure behavior across fresh
+devices. Objective-X prerequisites are also incomplete: #375 (X03), #376 (X04),
+and #300 (X07) remain open.
+
+Decision: keep emulator CI deferred and do not add a new workflow lane yet.
+Continue requiring Robolectric unit coverage in CI while collecting the missing
+hosted-runner evidence and objective prerequisites needed for a bounded lane
+proposal with pinned image/API/ABI, boot and test timeouts, instrumentation
+reports, and device logs.
+
 ## Coverage checks
 
 The shared `test-fixtures/oklch.json` vectors trigger all three platform checks.
@@ -520,8 +824,10 @@ The baseline, measured on unchanged main `f97c11c` on Windows with Python
 | Node | 2500 / 2565 | 674 / 740 |
 | Android | 510 / 603 | 221 / 330 |
 
-CI compares exact ratios without rounding down, and requires at least 90%
-branch coverage in each new color implementation. Missing or empty reports fail.
+CI compares exact ratios without rounding down. Python and Node color branches
+require at least 90%; Android requires 100% color branches, 85% aggregate
+branches and the fresh-main line ratio documented in U08. Missing or empty
+reports fail.
 To reproduce the gates on Windows with Python 3.14 after installing dependencies:
 
 ```powershell
@@ -847,6 +1153,10 @@ python -m pytest tests/test_coverage_gate.py -k "shell_interpolation or automati
 ```
 
 ## Automated project progress
+
+For manual completion decisions, use the
+[completion evidence standard](docs/OBJECTIVES_I_T.md#completion-evidence-standard);
+the automated counts below do not verify acceptance criteria.
 
 The weekly summary counts only issues with GitHub `state_reason=completed` as
 complete. Issues closed as `not_planned`, or with missing or unrecognized

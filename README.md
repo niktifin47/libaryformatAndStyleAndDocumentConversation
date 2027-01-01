@@ -2,6 +2,12 @@
 
 API Format Fix is a cross-platform document conversion and restyling toolkit for Python, Node.js/TypeScript, and Android/Kotlin. It extracts usable text and document structure, applies reusable visual styles, and converts between Markdown, CV, TXT, HTML, reStructuredText, TeX, RTF, ODT, DOCX, and PDF. Format availability varies by platform; the current capability matrix below lists each implementation's support.
 
+This README describes the current checkout, not necessarily a published
+package. At the 2026-12-29 review, the latest GitHub release was `v0.3.0`;
+later changes can share that version number without being in the release. See the
+[release-boundary review](docs/OBJECTIVES_I_T.md#t06-release-boundary-review-2026-12-29)
+before relying on checkout behavior in an installed package.
+
 ## Feature overview
 
 - **Document conversion:** file and in-memory conversion through Python and TypeScript APIs, Kotlin/Android overloads, and Python/Node.js CLIs.
@@ -186,9 +192,12 @@ When converting non-Markdown input to Markdown, punctuation that could be interp
 
 HTML, reStructuredText, and TeX readers extract common visible text and headings; they do not preserve layout or every markup construct. Python and npm HTML readers decode character references and omit `<head>`, `<script>`, `<style>`, `<template>`, and comments. Android does not read HTML input.
 
-RTF and ODT readers preserve extracted text only. RTF honors supported ANSI code pages, falls back to Windows-1252 for unknown declarations, and tolerates malformed legacy byte sequences.
+RTF readers preserve extracted text only. ODT readers also recognize headings,
+but do not preserve source layout. RTF honors supported ANSI code pages, falls
+back to Windows-1252 for unknown declarations, and tolerates malformed legacy
+byte sequences.
 
-DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, table layout, images, embedded content, or advanced formatting. DOCX table cell text is extracted in row order as separate paragraphs. Embedded images and their alt text are omitted. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops.
+DOCX and PDF input/output also extract and rebuild text; they do not preserve page layout, table layout, images, embedded content, or advanced formatting. DOCX table cell text is extracted in row order as separate paragraphs. Embedded images and their alt text are omitted. DOCX numbering definitions distinguish ordered from bulleted lists. Separate ordered lists retain their start numbers in HTML, DOCX, and PDF output and in written Markdown markers. Nested list levels are flattened. DOCX readers preserve run tabs and convert text-wrapping and carriage-return breaks to newlines. They omit page-break markers and deleted revision text, and ignore tab stops. Android PDF output wraps long tokens at character boundaries to keep glyphs inside page margins, preserving explicit newline boundaries and indentation text.
 
 PDF input rejects encrypted PDFs with a contextual error. A scanned PDF without a text layer produces empty text; OCR is not included. Python-generated PDF list bullets extract as visible bullet characters, not control characters.
 
@@ -475,7 +484,7 @@ npm test
 npm run build
 ```
 
-Pull requests and pushes to main run tests for changed platforms only. Python checks cover Linux, Windows, and macOS with Python 3.10 through 3.14 and Linux distribution containers; Android runs tests, build, and lint; npm is type-checked, tested, built, and packed on Node.js 22 and 24. Changes to shared CI configuration run all platform checks. The stable `CI` summary fails if change detection or any required job fails. CodeQL analyzes affected languages on changes and all languages on its weekly schedule; PRs with no platform changes run Python CodeQL for the required code-scanning check. See [Contributing](CONTRIBUTING.md) for local commands and diagnostics.
+Pull requests and pushes to main run tests for changed platforms only. Python checks cover Linux, Windows, and macOS with Python 3.10 through 3.14 and Linux distribution containers; Android runs tests, build, and lint; npm is type-checked, tested, built, and packed on Node.js 22 and 24. Changes to shared CI configuration run all platform checks. The stable `CI` summary fails if change detection or any required job fails. CodeQL analyzes all languages on pull requests and weekly, and affected languages on other changes. See [Contributing](CONTRIBUTING.md) for local commands and diagnostics.
 
 The single **Coordinated Maven and PyPI release** workflow is dispatched
 manually from `main`. It requires an exact checked commit, an existing matching

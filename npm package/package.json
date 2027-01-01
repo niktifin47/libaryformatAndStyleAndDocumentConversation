@@ -1,6 +1,6 @@
 {
   "name": "@niktifin42/api-format-fix",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Extract, restyle, and convert text across common document formats in Node.js.",
   "keywords": [
     "document",
@@ -84,10 +84,11 @@
     "typescript": "^7.0.2"
   },
   "overrides": {
+    "@isaacs/nonrecursive-glob-match": "1.1.14",
     "c8": {
       "test-exclude": {
-        "glob": "14.0.6",
-        "minimatch": "11.0.10"
+        "glob": "15.0.20",
+        "minimatch": "11.0.31"
       }
     }
   }

@@ -55,6 +55,8 @@ jobs:
 
   windows-app:
     runs-on: windows-latest
+    outputs:
+      artifact_suffix: ${{ github.run_attempt }}
     defaults:
       run:
         working-directory: Linux_MacOs_Windows support
