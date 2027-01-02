@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1130,6 +1131,77 @@ runs:
       shell: bash
 """
     assert shell_interpolations(text, local_action=True) == ["composite step 1"]
+
+
+GRADLE_TEST_TASK = re.compile(
+    r"(?::?[\w-]+:)*(?:test\w*UnitTest|create\w*UnitTestCoverageReport)"
+)
+
+
+def gradle_test_tasks(script: str) -> list[tuple[str, bool]]:
+    """Pair each Gradle unit-test or coverage-report task with whether it is forced to run."""
+    tokens = shlex.split(script.replace("\\\n", " "))
+    return [
+        (token, tokens[index + 1 : index + 2] == ["--rerun"])
+        for index, token in enumerate(tokens)
+        if GRADLE_TEST_TASK.fullmatch(token)
+    ]
+
+
+def test_gradle_test_task_scan_requires_rerun_directly_after_each_task():
+    script = (
+        'cd "mobile development support"\n'
+        "bash ./gradlew :android:testDebugUnitTest --rerun :android:lintDebug \\\n"
+        "  :android:createDebugUnitTestCoverageReport --build-cache --rerun 2>&1 | tee log\n"
+        "bash ./gradlew -p consumer :app:assembleDebug :app:testDebugUnitTest\n"
+    )
+    assert gradle_test_tasks(script) == [
+        (":android:testDebugUnitTest", True),
+        (":android:createDebugUnitTestCoverageReport", False),
+        (":app:testDebugUnitTest", False),
+    ]
+
+
+def test_workflow_gradle_test_tasks_run_instead_of_restoring_cached_results():
+    tasks_by_workflow = {}
+    for path in WORKFLOW_FILES:
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        tasks_by_workflow[path.name] = [
+            task
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])
+            if "gradlew" in step.get("run", "")
+            for task in gradle_test_tasks(step["run"])
+        ]
+    restorable = {
+        name: [task for task, forced in tasks if not forced]
+        for name, tasks in tasks_by_workflow.items()
+        if not all(forced for _, forced in tasks)
+    }
+    assert not restorable, f"Put --rerun directly after each of these tasks: {restorable}"
+    expected = {
+        ":android:testDebugUnitTest",
+        ":android:createDebugUnitTestCoverageReport",
+        ":app:testDebugUnitTest",
+    }
+    for name in ("ci.yml", "android-maven-publish.yml"):
+        assert {task for task, _ in tasks_by_workflow[name]} == expected, name
+
+
+def test_ci_builds_the_android_device_tests_it_cannot_run():
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
+    gradle_tokens = [
+        token
+        for step in workflow["jobs"]["android"]["steps"]
+        if "gradlew" in step.get("run", "")
+        for token in shlex.split(step["run"].replace("\\\n", " "))
+    ]
+    assert ":android:assembleDebugAndroidTest" in gradle_tokens, (
+        "The android job must build the device-test APK"
+    )
+    assert not any("connected" in token and "AndroidTest" in token for token in gradle_tokens)
 
 
 def test_pr_close_workflows_do_not_route_to_legacy_project():
