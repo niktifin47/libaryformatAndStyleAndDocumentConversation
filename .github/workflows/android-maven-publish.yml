@@ -50,8 +50,8 @@ jobs:
         working-directory: mobile development support
         run: |
           bash ./gradlew \
-            :android:testDebugUnitTest \
-            :android:createDebugUnitTestCoverageReport \
+            :android:testDebugUnitTest --rerun \
+            :android:createDebugUnitTestCoverageReport --rerun \
             :android:lintDebug \
             :android:assembleRelease \
             :android:dokkaJavadocJar \
@@ -81,7 +81,7 @@ jobs:
             "-PlocalMavenRepository=$MAVEN_REPOSITORY" \
             "-PreleaseMavenVersion=$MAVEN_VERSION" \
             :app:assembleDebug \
-            :app:testDebugUnitTest \
+            :app:testDebugUnitTest --rerun \
             :app:dependencyInsight \
             --dependency pdfbox-android \
             --configuration debugRuntimeClasspath \
