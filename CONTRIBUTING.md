@@ -32,11 +32,18 @@ Keep the `actions/checkout` pin in sync across all workflows, including release
 jobs. Checkout v5 uses Node.js 24 on the GitHub-hosted runners; self-hosted
 runners would need Actions Runner v2.327.1 or newer.
 
-[Dependabot](.github/dependabot.yml) checks weekly for updates to GitHub Actions,
-Python (`pip`), npm, and Android (Gradle) once the configuration is on `main`.
+[Dependabot](.github/dependabot.yml) checks every Monday at 03:00 UTC for updates
+to GitHub Actions, Python (`pip`), npm, and Android (Gradle). It proposes a
+release only after it has been public for seven days. Minor and patch updates
+share one pull request per ecosystem, and major updates arrive separately. Each
+pull request covers every listed directory, so a dependency is updated
+everywhere it is used. Security updates ignore the schedule and the seven-day
+wait and arrive as individual pull requests.
 List each composite action's directory explicitly: the Actions root entry
-discovers workflows but does not scan nested composite actions. Review update
-PRs before merging, including verifying new action pins and their release tags.
+discovers workflows but does not scan nested composite actions. List each
+standalone Gradle build too, including the consumer samples, because they are
+not subprojects of the library build. Review update PRs before merging,
+including verifying new action pins and their release tags.
 
 ## Changelog and package versions
 
