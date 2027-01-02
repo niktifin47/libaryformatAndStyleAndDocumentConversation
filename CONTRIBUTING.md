@@ -871,10 +871,32 @@ OS/version matrix and uploads coverage and test diagnostics on failure.
   versions run independently on one `macos-15-intel` runner to avoid the
   macOS ARM runner capacity issue and reduce queue demand;
   a failure or timeout in one version does not skip the others and still fails
-  CI. Each macOS version has a three-minute execution timeout and the whole job
-  has a 20-minute limit; GitHub's runner queue is separate and can still delay a
+  CI. Each macOS version has a five-minute execution timeout and the whole job
+  has a 30-minute limit; GitHub's runner queue is separate and can still delay a
   job before it starts. Pip and Gradle caches reduce repeat setup/build work;
   superseded workflow runs are cancelled.
+- Every job in `ci.yml`, `codeql.yml`, and `automated-progress-check.yml` has a
+  `timeout-minutes` limit, so a hung job stops after minutes instead of GitHub's
+  six-hour default. The limits are at least five times the longest execution
+  observed in recent successful runs as of 2027-01-02: nine CI runs on `main`
+  that included the Python jobs (three with the Android job and four with the
+  npm jobs), twelve CodeQL runs, and twelve progress-check runs. Queue time
+  does not count. The longest observed executions and the limits are:
+
+  | Jobs | Longest observed | Limit |
+  | --- | ---: | ---: |
+  | `changes`, `CI` summary, CodeQL `changes` | 9 s | 5 min |
+  | `quality`, `npm`, `coverage-node`, progress-check jobs | 46 s | 10 min |
+  | `coverage-python`, `test` matrix | 148 s | 15 min |
+  | `linux-distros`, `android` | 142 s | 20 min |
+  | CodeQL `analyze` | 164 s | 30 min |
+
+  The macOS job keeps its earlier 30 minutes (longest observed 657 seconds)
+  because its per-version limits already bound it. Release, publishing, and
+  merge-record jobs keep the default limit: no successful run exists to measure
+  them and they cannot be dispatched as a test. Size them from real runs before
+  bounding them; the Python workflow tests require every workflow to be listed
+  as measured or unmeasured.
 - Each check job uploads its original logs and reports for 14 days, even on failure.
   Python artifacts are named by OS/version or Linux distribution and include the
   interpreter and installed package versions. Android artifacts include Gradle
