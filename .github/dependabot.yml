@@ -1,21 +1,129 @@
+# Options: https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
+#
+# Every entry follows the same policy:
+# - Version updates run on Mondays at 03:00 UTC.
+# - A release is proposed only after it has been public for seven days.
+#   Security updates ignore the schedule and this wait, and arrive as
+#   individual pull requests.
+# - Minor and patch updates share one pull request per ecosystem. Major updates
+#   arrive separately, one pull request per dependency, except for the two
+#   coupled groups marked below. A pull request covers every listed directory,
+#   so a dependency is updated everywhere it is used.
+# - Pull request titles keep the `build(deps): ...` form. The default
+#   `dependencies` and ecosystem labels are kept.
 version: 2
 updates:
   - package-ecosystem: github-actions
+    # The root entry covers workflows but not nested composite actions, so each
+    # composite action is listed.
     directories:
       - "/"
       - "/.github/actions/platform-changes"
       - "/.github/actions/test-python"
     schedule:
       interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      # Coupled group: the init and analyze steps must move to a new major
+      # release together.
+      codeql-action-major:
+        patterns:
+          - "github/codeql-action*"
+        update-types:
+          - major
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      # Whatever the groups above leave, mainly major updates, gets one pull
+      # request per action across all directories. Keep this group last and
+      # without update-types: it must accept everything the others reject.
+      actions-individual:
+        patterns:
+          - "*"
+        group-by: dependency-name
   - package-ecosystem: pip
     directory: "/Linux_MacOs_Windows support"
     schedule:
       interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      python-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: npm
     directory: "/npm package"
     schedule:
       interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
   - package-ecosystem: gradle
-    directory: "/mobile development support"
+    # The consumer samples are standalone builds, not subprojects of the library.
+    directories:
+      - "/mobile development support"
+      - "/mobile development support/consumer"
+      - "/mobile development support/consumer-aar"
     schedule:
       interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Etc/UTC
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      # Coupled group: the application and library plugins are one release, so
+      # they must move to a new major release together.
+      android-gradle-plugin-major:
+        patterns:
+          - "com.android.application"
+          - "com.android.library"
+        update-types:
+          - major
+      gradle-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      # Whatever the groups above leave, mainly major updates, gets one pull
+      # request per dependency across all directories. Keep this group last and
+      # without update-types: it must accept everything the others reject.
+      gradle-individual:
+        patterns:
+          - "*"
+        group-by: dependency-name

@@ -1231,6 +1231,14 @@ def test_dependabot_covers_repository_dependency_directories(ecosystem, manifest
     assert expected, f"No dependency manifests matched {manifest_pattern}"
     if ecosystem == "github-actions":
         expected.add("/")  # Dependabot discovers .github/workflows from the repository root.
+    if ecosystem == "gradle":
+        # Standalone builds inside a Gradle root, such as the consumer samples, are not
+        # subprojects, so Dependabot needs an entry for each.
+        expected |= {
+            f"/{path.parent.relative_to(root).as_posix()}"
+            for gradle_root in sorted(expected)
+            for path in (root / gradle_root.lstrip("/")).glob("*/settings.gradle.kts")
+        }
 
     configured = []
     for update in config["updates"]:
@@ -1238,6 +1246,28 @@ def test_dependabot_covers_repository_dependency_directories(ecosystem, manifest
             directories = update["directories"] if "directories" in update else [update["directory"]]
             configured.extend(directories)
     assert sorted(configured) == sorted(expected)
+
+
+def test_dependabot_entries_share_one_explicit_update_policy():
+    root = SCRIPT.parents[1]
+    config = yaml.safe_load((root / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    updates = config["updates"]
+    options = ("schedule", "cooldown", "commit-message")
+    policy = {option: updates[0][option] for option in options}
+    schedule = policy["schedule"]
+    assert {"interval", "day", "timezone"} <= schedule.keys()
+    # Unquoted, a time such as 13:00 loads as a YAML 1.1 integer.
+    assert isinstance(schedule["time"], str) and re.fullmatch(r"\d{2}:\d{2}", schedule["time"])
+    assert policy["cooldown"]["default-days"] >= 7
+    for update in updates:
+        ecosystem = update["package-ecosystem"]
+        assert {option: update.get(option) for option in options} == policy, ecosystem
+        if "directories" not in update:
+            continue
+        # An update that no group accepts opens one pull request per directory. The last
+        # group must therefore take everything the others reject, one dependency at a time.
+        last_group = list(update["groups"].values())[-1]
+        assert last_group == {"patterns": ["*"], "group-by": "dependency-name"}, ecosystem
 
 
 @pytest.fixture
