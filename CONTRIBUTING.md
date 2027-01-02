@@ -706,8 +706,10 @@ to finish booting. From `mobile development support`, run:
 
 On Linux or macOS, use `bash ./gradlew :android:connectedDebugAndroidTest`.
 If more than one device is connected, set `ANDROID_SERIAL` to the intended
-device. These tests run separately from the Robolectric unit tests and are not
-currently run by CI. Reports are written under
+device. These tests run separately from the Robolectric unit tests. CI builds
+the device-test APK with `:android:assembleDebugAndroidTest`, so the sources
+must keep compiling and packaging with the shared fixtures, but it does not
+run them on a device. Reports are written under
 `android/build/reports/androidTests/connected/`.
 
 ### X03 API compatibility conversion check
@@ -905,6 +907,16 @@ OS/version matrix and uploads coverage and test diagnostics on failure.
   On Linux/macOS, use `bash ./gradlew` with the same task and options. For
   instrumentation failures, use the same AVD/API and
   `:android:connectedDebugAndroidTest`; that device check is not part of CI.
+- The Android jobs keep Gradle's build cache for compilation, lint analysis,
+  and packaging, but put `--rerun` directly after every unit-test and
+  coverage-report task in CI and in the Maven artifact build. Without it, a run
+  whose test inputs match a cache entry restores the earlier results
+  (`FROM-CACHE`) and passes without executing a test. Two of the three Android
+  jobs on `main` before this rule did so (runs
+  [53114735524](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/actions/runs/53114735524)
+  and [52910651639](https://github.com/niktifin47/libaryformatAndStyleAndDocumentConversation/actions/runs/52910651639)).
+  A restored or up-to-date result is not a test run; the Python workflow tests
+  reject a Gradle test task that is not forced to run.
 - For `linux-distros` failures, download the matching `linux-<matrix-name>-reports`
   artifact, inspect `environment.txt` and `container.log`, and rerun the exact
   image from the failing matrix entry with the `docker run` setup in
