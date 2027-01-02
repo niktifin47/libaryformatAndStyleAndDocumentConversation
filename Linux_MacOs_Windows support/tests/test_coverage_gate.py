@@ -1259,6 +1259,33 @@ def test_macos_python_timeouts_allow_diagnostics_and_all_versions():
     assert int(job["timeout-minutes"]) >= sum(timeouts) + 2
 
 
+MEASURED_WORKFLOWS = {"automated-progress-check.yml", "ci.yml", "codeql.yml"}
+# No successful run exists to size these jobs, and they cannot be dispatched as a test.
+UNMEASURED_WORKFLOWS = {
+    "android-maven-publish.yml",
+    "coordinated-release.yml",
+    "merged-pr-record.yml",
+    "npm-publish.yml",
+    "release.yml",
+}
+
+
+def test_measured_workflow_jobs_are_bounded_and_every_workflow_is_classified():
+    assert {path.name for path in WORKFLOW_FILES} == MEASURED_WORKFLOWS | UNMEASURED_WORKFLOWS, (
+        "Classify each workflow as measured (all jobs bounded) or unmeasured"
+    )
+    unbounded = []
+    for path in WORKFLOW_FILES:
+        if path.name not in MEASURED_WORKFLOWS:
+            continue
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job_id, job in workflow["jobs"].items():
+            timeout = job.get("timeout-minutes")
+            if type(timeout) is not int or not 1 <= timeout <= 60:
+                unbounded.append(f"{path.name}:{job_id}={timeout!r}")
+    assert not unbounded, f"Set timeout-minutes between 1 and 60 on: {unbounded}"
+
+
 def test_external_uses_are_pinned_and_checkout_is_consistent():
     github = SCRIPT.parents[1] / ".github"
     paths = sorted(
